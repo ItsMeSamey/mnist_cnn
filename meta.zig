@@ -73,7 +73,7 @@ fn getStrRepr(T: type) []const u8 {
   return retval;
 }
 
-pub fn hashType(T: type) u128 {
+pub fn typeHash(T: type) u128 {
   comptime var hasher = std.hash.Fnv1a_128.init();
   comptime {
     const str_repr = getStrRepr(T);

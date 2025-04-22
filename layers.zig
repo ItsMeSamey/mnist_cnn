@@ -134,17 +134,19 @@ pub fn getConvolver(
 
           for (0..out_height) |out_y| {
             for (0..out_width) |out_x| {
+              const in_y_offset = out_y * stride_y;
+              const in_x_offset = out_x * stride_x;
               inline for (0..filter_y) |filter_y_offset| {
                 inline for (0..filter_x) |filter_x_offset| {
-                  const in_y = out_y * stride_y + filter_y_offset;
-                  const in_x = out_x * stride_x + filter_x_offset;
+                  const in_y = in_y_offset + filter_y_offset;
+                  const in_x = in_x_offset + filter_x_offset;
                   if (in_y < height and in_x < width) {
                     // Gradient with respect to the filter
-                    gradient.filter[filter_y_offset][filter_x_offset] += d_next[out_y][out_x] * cache_in[in_y][in_x];
+                    gradient.filter[filter_y_offset][filter_x_offset] += dbuf[out_y][out_x] * cache_in[in_y][in_x];
 
                     // Gradient with respect to the input (d_prev)
                     if (calc_prev) {
-                      d_prev[in_y][in_x] += d_next[out_y][out_x] * self.filter[filter_y_offset][filter_x_offset];
+                      d_prev[in_y][in_x] += dbuf[out_y][out_x] * self.filter[filter_y_offset][filter_x_offset];
                     }
                   }
                 }

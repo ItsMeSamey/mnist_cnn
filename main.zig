@@ -10,27 +10,28 @@ const Activation = @import("functions_activate.zig");
 const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.mergeAny([_]Layer.LayerType{
     Layer.mergeAny(.{
-      Layer.getConvolver(14,14, 7, 7, Activation.getPReLU(0.25)),
-      Layer.getConvolver(14,14, 7, 7, Activation.getPReLU(0.25)),
-      Layer.getConvolver(14,14, 7, 7, Activation.getPReLU(0.25)),
-      Layer.getConvolver(14,14, 7, 7, Activation.getPReLU(0.25)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
     }),
   }),
-  // Layer.getReshaper(14, 14),
-  // Layer.mergeAny([_]Layer.LayerType{
-  //   Layer.mergeAny(.{
-  //     [_]Layer.LayerType{
-  //       Layer.getConvolver(4, 4, 4, 4, Activation.getPReLU(0.25)),
-  //     },
-  //     [_]Layer.LayerType{
-  //       Layer.getConvolver(4, 4, 4, 4, Activation.getPReLU(0.25)),
-  //     },
-  //   }),
-  // }),
+
   Layer.getFlattener(),
   // Layer.getDense(28*28, Activation.getPReLU(0.5)),
-  // Layer.getDense(28*28, Activation.getPReLU(0.125)),
-  // Layer.getDense(14*14, Activation.getPReLU(0.125)),
+  Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(7*7, Activation.getPReLU(0.125)),
   Layer.getDense(7*7, Activation.getPReLU(0.125)),
@@ -40,16 +41,16 @@ const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
 const MNISTIterator = MNIST.GetMinstIterator(28, 28);
 
 fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
-  if (try cnn.Tester.exists()) {
-    try logger.writer.print("Cnn model found, Do you want to load it? (y/n) ", .{});
-    try logger.buffered.flush();
-
-    const stdin = std.io.getStdIn().reader();
-    const answer = try stdin.readByte();
-    if (answer != 'n') {
-      return try cnn.Tester.load();
-    }
-  }
+  // if (try cnn.Tester.exists()) {
+  //   try logger.writer.print("Cnn model found, Do you want to retrain? (y/n) ", .{});
+  //   try logger.buffered.flush();
+  //
+  //   const stdin = std.io.getStdIn().reader();
+  //   const answer = try stdin.readByte();
+  //   if (answer != 'y') {
+  //     return try cnn.Tester.load();
+  //   }
+  // }
   logger.writer.print("Training Started ...\n", .{}) catch {};
   logger.buffered.flush() catch {};
 
@@ -60,9 +61,9 @@ fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   defer mnist_iterator.free(allocator);
 
   inline for (0..6) |i| {
-    trainer.train(mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*(i+1))), .{
+    trainer.train(mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2)), .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 101 / @exp(@as(f64, @floatFromInt(i+1))),
+      .learning_rate = 6 / @exp(@as(f64, @floatFromInt(i))),
     }, false);
   }
 

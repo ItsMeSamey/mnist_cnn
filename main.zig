@@ -41,20 +41,32 @@ const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
 const MNISTIterator = MNIST.GetMinstIterator(28, 28);
 
 fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
-  // if (try cnn.Tester.exists()) {
-  //   try logger.writer.print("Cnn model found, Do you want to retrain? (y/n) ", .{});
-  //   try logger.buffered.flush();
-  //
-  //   const stdin = std.io.getStdIn().reader();
-  //   const answer = try stdin.readByte();
-  //   if (answer != 'y') {
-  //     return try cnn.Tester.load();
-  //   }
-  // }
+  var trainer: cnn.Trainer = undefined;
+
+  if (try cnn.Tester.exists()) {
+    try logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (t)est > ", .{});
+    try logger.buffered.flush();
+
+    const stdin = std.io.getStdIn().reader();
+    const answer = try stdin.readByte();
+    if (answer != 'r' and answer != 'c') {
+      if (answer != 't') {
+        try logger.writer.print("Invalid answer, exiting...\n", .{});
+        try logger.buffered.flush();
+        return std.posix.exit(1);
+      }
+      return try cnn.Tester.load();
+    }
+    if (answer == 'c') {
+      try logger.writer.print("Continuing training...\n", .{});
+      try logger.buffered.flush();
+      const tester = try cnn.Tester.load();
+      trainer = tester.toTrainer();
+    }
+  }
   logger.writer.print("Training Started ...\n", .{}) catch {};
   logger.buffered.flush() catch {};
 
-  var trainer: cnn.Trainer = undefined;
   trainer.reset(rng.random());
 
   var mnist_iterator = try MNISTIterator.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);

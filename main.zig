@@ -61,7 +61,7 @@ fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   defer mnist_iterator.free(allocator);
 
   inline for (0..8) |i| {
-    trainer.train(mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*4)), .{
+    trainer.train(mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1))), .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
       .learning_rate = 22.5 / @exp2(@as(f64, @floatFromInt(i))),
     }, false);

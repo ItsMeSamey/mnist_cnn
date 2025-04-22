@@ -8,7 +8,7 @@ pub fn copyData(dst_ptr: anytype, src_ptr: anytype) void {
   if (src_type == dst_type) {
     dst_ptr.* = src_ptr.*;
     return;
-  } else if (dst_type == void) {
+  } else if (dst_type == void or src_type == void) {
     return;
   }
 

@@ -113,7 +113,7 @@ pub fn getConvolver(
           gradient: *Gradient,
           comptime calc_prev: bool,
         ) void {
-          if (!in_training) @compileError("Cant call " ++ @typeName(@This()) ++ ".backward() when not in_training");
+          if (!in_training) @compileError("Can't call " ++ @typeName(@This()) ++ ".backward() when not in_training");
 
           var dbuf: [out_height][out_width]F = undefined;
           Activate.backward(@ptrCast(d_next), if (@TypeOf(self.cache_in) == void) {} else @ptrCast(&self.cache_in), @ptrCast(cache_out), @ptrCast(&dbuf));
@@ -240,7 +240,7 @@ pub fn getMaxPooling(pool_size_x: comptime_int, pool_size_y: comptime_int, strid
           gradient: *Gradient,
           comptime calc_prev: bool,
         ) void {
-          if (!in_training) @compileError("Cant call " ++ @typeName(@This()) ++ ".backward() when not in_training");
+          if (!in_training) @compileError("Can't call " ++ @typeName(@This()) ++ ".backward() when not in_training");
           _ = cache_in;
           _ = cache_out;
           _ = gradient;
@@ -422,7 +422,7 @@ pub fn getDense(out_width: comptime_int, function_getter: fn(LEN: comptime_int, 
           comptime calc_prev: bool,
         ) void {
           @setEvalBranchQuota(1000_000);
-          if (!in_training) @compileError("Cant call " ++ @typeName(@This()) ++ ".backward() when not in_training");
+          if (!in_training) @compileError("Can't call " ++ @typeName(@This()) ++ ".backward() when not in_training");
 
           // Gradient with respect to biases
           logger.log(&@src(), "{s}\n", .{@typeName(Activate)});
@@ -737,7 +737,7 @@ pub fn mergeArray(layers: anytype) LayerType {
           comptime calc_prev: bool,
         ) void {
           @setEvalBranchQuota(1000_000);
-          if (!in_training) @compileError("Cant call " ++ @typeName(@This()) ++ ".backward() when not in_training");
+          if (!in_training) @compileError("Can't call " ++ @typeName(@This()) ++ ".backward() when not in_training");
 
           var buf: [2][MaxLayerSize]F = undefined;
           var d1 = &buf[0];
@@ -897,7 +897,7 @@ pub fn mergeAny(layers: anytype) LayerType {
           comptime calc_prev: bool,
         ) void {
           @setEvalBranchQuota(1000_000);
-          if (!in_training) @compileError("Cant call " ++ @typeName(@This()) ++ ".backward() when not in_training");
+          if (!in_training) @compileError("Can't call " ++ @typeName(@This()) ++ ".backward() when not in_training");
 
           if (calc_prev) {
             for (0..height) |y| {

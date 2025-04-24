@@ -73,6 +73,7 @@ fn getStrRepr(T: type) []const u8 {
   return retval;
 }
 
+// This may change if you change name of any function or add a new function anywhere in your codebase!!
 pub fn typeHash(T: type) u128 {
   comptime var hasher = std.hash.Fnv1a_128.init();
   comptime {
@@ -82,4 +83,66 @@ pub fn typeHash(T: type) u128 {
   }
   return comptime hasher.final();
 }
+
+const printLayoutOptions = struct {
+  // skips zero sized fields if set to false
+  sizeless: bool = false,
+
+  // print newlines (results in visually nicer output when set to true)
+  newlines: bool = true,
+
+  // applies only if newlines is true
+  padding: []const u8 = "  ",
+};
+fn printLayoutHelper(comptime T: type, comptime padding: []const u8, comptime options: printLayoutOptions) []const u8 {
+  const tinfo = @typeInfo(T);
+
+  // Must never be called with a zero sized type if sizeless is false
+  if (!options.sizeless and @sizeOf(T) == 0) @compileError("Cant print layout for " ++ @typeName(T) ++ " as it has no size");
+
+  if (tinfo != .@"struct") return "\"" ++ @typeName(T) ++ "\"";
+
+  comptime var retval: []const u8 = &.{};
+  const struct_fields = tinfo.@"struct".fields;
+
+  retval = retval ++ "[";
+  inline for (struct_fields) |f| {
+    if (!options.sizeless and @sizeOf(f.type) == 0) continue;
+    retval = retval ++ if (options.newlines) std.fmt.comptimePrint(
+      if (options.newlines)
+      \\{{
+      \\{s}{s}"name": "{s}",
+      \\{s}{s}"offset": {d},
+      \\{s}{s}"info": {s}
+      \\{s}}},
+    , .{
+      padding,options.padding, f.name,
+      padding,options.padding, @offsetOf(T, f.name),
+      padding,options.padding, comptime printLayoutHelper(f.type, padding ++ options.padding,options),
+      padding,
+    }) else std.fmt.comptimePrint(
+      \\{{"name":"{s}","offset":{d},"info":"{s}"}},
+      , .{f.name, @offsetOf(T, f.name), comptime printLayoutHelper(f.type, padding, options),}
+    );
+  }
+  retval = retval[0..retval.len-1] ++ "]"; // remove last comma
+
+  return retval;
+}
+
+// Prints the layout of a struct skipping any zero sized fields
+pub fn printLayout(comptime T: type, comptime options: printLayoutOptions) []const u8 {
+  if (@typeInfo(T) != .@"struct") @compileError("Can only print layout for structs");
+  return comptime printLayoutHelper(T, "", options);
+}
+
+// This is more consistent than typeHash but may have collisions for similar types
+pub fn typeLayoutHash(T: type) u128 {
+  comptime {
+    var hasher = std.hash.Fnv1a_128.init();
+    hasher.update(printLayout(T, .{ .sizeless = true, .newlines = false }));
+    return hasher.final();
+  }
+}
+
 

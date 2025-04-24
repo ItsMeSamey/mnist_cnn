@@ -178,8 +178,8 @@ pub fn CNN(
       }
     };
 
-    const cnn_hash = meta.typeHash(@This());
-    const cnn_filename = std.fmt.comptimePrint("model_{x}.cnn", .{cnn_hash});
+    pub const cnn_hash = meta.typeLayoutHash(mergedTester.layer);
+    pub const cnn_filename = std.fmt.comptimePrint("model_{x}.cnn", .{cnn_hash});
   };
 }
 

@@ -676,6 +676,7 @@ pub fn mergeArray(layers: anytype) LayerType {
         cache: if (!in_training) void else [CacheSize]F = undefined,
 
         pub const Gradient = LOPS.Gradient;
+        pub const Layers = LayerOperations.Layers;
 
         pub fn reset(self: *@This(), rng: std.Random) void {
           inline for (0..LayerOperations.Layers.len) |i| {
@@ -861,7 +862,7 @@ pub fn mergeAny(layers: anytype) LayerType {
       const Retval = struct {
         layers: LayerOperations.LayerInstanceType,
         pub const Gradient = LOPS.Gradient;
-        // pub const Layers = LayerOperations.Layers;
+        pub const Layers = LayerOperations.Layers;
 
         pub fn reset(self: *@This(), rng: std.Random) void {
           inline for (0..LayerOperations.Layers.len) |i| {
@@ -937,7 +938,7 @@ pub fn mergeAny(layers: anytype) LayerType {
               // logger.log(&@src(), "Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))});
             }
             // logger.writer.print("Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))}) catch {};
-            @field(self.layers, name).applyGradient(&@field(gradients.sub, name), learning_rate / @as(F, @floatFromInt(LayerOperations.Layers.len)));
+            @field(self.layers, name).applyGradient(&@field(gradients.sub, name), learning_rate);
           }
         }
       };
@@ -951,5 +952,57 @@ pub fn mergeAny(layers: anytype) LayerType {
   }.getLayer;
 
   return getterFn;
+}
+
+
+/// learning_rate_mutator is a functions that takes in the F (float type) and the layer type
+/// and returns a struct containing a mutator function that takes in the learning rate and return the new learning rate
+/// the mutator function must take in self as the first argument (i.e it is an instance method not a static method)
+pub fn getLRFnWrapped(layer: LayerType, learning_rate_mutator: fn (F: type, layer: type) type) LayerType {
+  @setEvalBranchQuota(1000_000);
+
+  return struct {
+    pub fn getLayer(F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
+      const SubType = layer(F, in_training, width, height);
+      const MutatorType = learning_rate_mutator(F, SubType.layer);
+
+      const Layer = struct {
+        layer: SubType.layer,
+        mutatorInstance: MutatorType,
+
+        pub const Gradient = SubType.layer.Gradient;
+
+        pub fn reset(self: *@This(), rng: std.Random) void {
+          return self.layer.reset(rng);
+        }
+
+        pub fn forward(self: if (in_training) *@This() else *const @This(), input: *[height][width]F, output: *[SubType.height][SubType.width]F) void {
+          return self.layer.forward(input, output);
+        }
+
+        pub fn backward(
+          self: *@This(),
+          cache_in: *const [height][width]F,
+          cache_out: *const [SubType.height][SubType.width]F,
+          d_prev: *[height][width]F,
+          d_next: *const [SubType.height][SubType.width]F,
+          gradient: *Gradient,
+          comptime calc_prev: bool,
+        ) void {
+          return self.layer.backward(cache_in, cache_out, d_prev, d_next, gradient, calc_prev);
+        }
+
+        pub fn applyGradient(self: *@This(), gradient: *const Gradient, learning_rate: F) void {
+          return self.layer.applyGradient(gradient, self.mutatorInstance.mutate(learning_rate));
+        }
+      };
+
+      return .{
+        .width = SubType.width,
+        .height = SubType.height,
+        .layer = Layer,
+      };
+    }
+  }.getLayer;
 }
 

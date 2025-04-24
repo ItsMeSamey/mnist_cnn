@@ -8,29 +8,33 @@ const Loss = @import("functions_loss.zig");
 const Activation = @import("functions_activate.zig");
 
 const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
-  Layer.mergeAny([_]Layer.LayerType{
-    Layer.mergeAny(.{
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-      Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    }),
-  }),
+  Layer.getLRFnWrapped(Layer.mergeAny(.{
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+  }), struct {
+    pub fn f(F: type, L: type) type {
+      return struct {
+        pub fn mutate(_: *@This(), learning_rate: F) F {
+          return learning_rate / @as(F, @floatFromInt(L.Layers.len));
+        }
+      };
+    }
+  }.f),
 
-  Layer.getFlattener(),
-  // Layer.getDense(28*28, Activation.getPReLU(0.5)),
   Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(7*7, Activation.getPReLU(0.125)),
@@ -84,7 +88,7 @@ fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   return tester;
 }
 
-var rng = std.Random.DefaultPrng.init(1);
+var rng = std.Random.DefaultPrng.init(0);
 var gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
 
 pub fn main() !void {

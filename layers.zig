@@ -672,7 +672,7 @@ pub fn mergeArray(layers: anytype) LayerType {
       const MaxLayerSize = std.mem.max(comptime_int, &CacheSizeArray);
 
       const Retval = struct {
-        layers: LayerOperations.LayerInstanceType,
+        sequential_merged_layers: LayerOperations.LayerInstanceType,
         cache: if (!in_training) void else [CacheSize]F = undefined,
 
         pub const Gradient = LOPS.Gradient;
@@ -681,12 +681,12 @@ pub fn mergeArray(layers: anytype) LayerType {
         pub fn reset(self: *@This(), rng: std.Random) void {
           inline for (0..LayerOperations.Layers.len) |i| {
             const name = std.fmt.comptimePrint("{d}", .{i});
-            if (@sizeOf(@TypeOf(@field(self.layers, name))) == 0) {
-              // logger.log(&@src(), "Skipped {s}\n", .{@typeName(@TypeOf(@field(self.layers, name)))});
+            if (@sizeOf(@TypeOf(@field(self.sequential_merged_layers, name))) == 0) {
+              // logger.log(&@src(), "Skipped {s}\n", .{@typeName(@TypeOf(@field(self.sequential_merged_layers, name)))});
               continue;
             }
-            // logger.log(&@src(), "Reset {s}\n", .{@typeName(@TypeOf(@field(self.layers, name)))});
-            @field(self.layers, name).reset(rng);
+            // logger.log(&@src(), "Reset {s}\n", .{@typeName(@TypeOf(@field(self.sequential_merged_layers, name)))});
+            @field(self.sequential_merged_layers, name).reset(rng);
           }
         }
 
@@ -707,7 +707,7 @@ pub fn mergeArray(layers: anytype) LayerType {
                 *[LayerOperations.Layers[i-1].output_height][LayerOperations.Layers[i-1].output_width]F,
                 @ptrCast(self.cache[CacheSizeArray[i - 1]..].ptr)
               )});
-              @field(self.layers, name).forward(
+              @field(self.sequential_merged_layers, name).forward(
                 if (i == 0) input else @ptrCast(self.cache[CacheSizeArray[i - 1]..].ptr),
                 if (i == LayerOperations.Layers.len - 1) output else @ptrCast(self.cache[CacheSizeArray[i]..].ptr),
               );
@@ -719,7 +719,7 @@ pub fn mergeArray(layers: anytype) LayerType {
 
             inline for (0..LayerOperations.Layers.len) |i| {
               const name = std.fmt.comptimePrint("{d}", .{i});
-              @field(self.layers, name).forward(
+              @field(self.sequential_merged_layers, name).forward(
                 if (i == 0) input else @ptrCast(p1),
                 if (i == LayerOperations.Layers.len - 1) output else @ptrCast(p2),
               );
@@ -748,7 +748,7 @@ pub fn mergeArray(layers: anytype) LayerType {
             const i = LayerOperations.Layers.len - 1 - _i;
             const l = LayerOperations.Layers[i];
             const name = std.fmt.comptimePrint("{d}", .{i});
-            @field(self.layers, name).backward(
+            @field(self.sequential_merged_layers, name).backward(
               if (i == 0) cache_in else @ptrCast(self.cache[CacheSizeArray[i-1]..].ptr),
               if (_i == 0) cache_out else @ptrCast(self.cache[CacheSizeArray[i]..].ptr),
               if (i == 0) d_prev else @ptrCast(d1),
@@ -770,7 +770,7 @@ pub fn mergeArray(layers: anytype) LayerType {
               // logger.log(&@src(), "Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))});
             }
             // logger.writer.print("Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))}) catch {};
-            @field(self.layers, name).applyGradient(&@field(gradients.sub, name), learning_rate);
+            @field(self.sequential_merged_layers, name).applyGradient(&@field(gradients.sub, name), learning_rate);
           }
         }
       };
@@ -860,19 +860,19 @@ pub fn mergeAny(layers: anytype) LayerType {
       const InputWidth = LayerOperations.getLayerInputDims(0)[1];
 
       const Retval = struct {
-        layers: LayerOperations.LayerInstanceType,
+        parallel_merged_layers: LayerOperations.LayerInstanceType,
         pub const Gradient = LOPS.Gradient;
         pub const Layers = LayerOperations.Layers;
 
         pub fn reset(self: *@This(), rng: std.Random) void {
           inline for (0..LayerOperations.Layers.len) |i| {
             const name = std.fmt.comptimePrint("{d}", .{i});
-            if (@sizeOf(@TypeOf(@field(self.layers, name))) == 0) {
-              // logger.log(&@src(), "Skipped {s}\n", .{@typeName(@TypeOf(@field(self.layers, name)))});
+            if (@sizeOf(@TypeOf(@field(self.parallel_merged_layers, name))) == 0) {
+              // logger.log(&@src(), "Skipped {s}\n", .{@typeName(@TypeOf(@field(self.parallel_merged_layers, name)))});
               continue;
             }
-            // logger.log(&@src(), "Reset {s}\n", .{@typeName(@TypeOf(@field(self.layers, name)))});
-            @field(self.layers, name).reset(rng);
+            // logger.log(&@src(), "Reset {s}\n", .{@typeName(@TypeOf(@field(self.parallel_merged_layers, name)))});
+            @field(self.parallel_merged_layers, name).reset(rng);
           }
         }
 
@@ -884,7 +884,7 @@ pub fn mergeAny(layers: anytype) LayerType {
           @setEvalBranchQuota(1000_000);
           inline for (0..LayerOperations.Layers.len) |i| {
             const name = std.fmt.comptimePrint("{d}", .{i});
-            @field(self.layers, name).forward(input, @ptrCast(output[0][CacheSizeArray[i]..].ptr));
+            @field(self.parallel_merged_layers, name).forward(input, @ptrCast(output[0][CacheSizeArray[i]..].ptr));
           }
         }
 
@@ -911,7 +911,7 @@ pub fn mergeAny(layers: anytype) LayerType {
           var d_buf: if (calc_prev) [InputHeight][InputWidth]F else void = undefined;
           inline for (LayerOperations.Layers, 0..) |l, i| {
             const name = std.fmt.comptimePrint("{d}", .{i});
-            @field(self.layers, name).backward(
+            @field(self.parallel_merged_layers, name).backward(
               cache_in, @ptrCast(cache_out[0][CacheSizeArray[i]..].ptr),
               if (calc_prev) &d_buf else undefined, @ptrCast(d_next[0][CacheSizeArray[i]..].ptr),
               if (l.need_gradient) &@field(gradient.sub, name) else .{},
@@ -938,7 +938,7 @@ pub fn mergeAny(layers: anytype) LayerType {
               // logger.log(&@src(), "Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))});
             }
             // logger.writer.print("Applying Gradients to {s}\n", .{@typeName(@TypeOf(@field(gradients.sub, name)))}) catch {};
-            @field(self.layers, name).applyGradient(&@field(gradients.sub, name), learning_rate);
+            @field(self.parallel_merged_layers, name).applyGradient(&@field(gradients.sub, name), learning_rate);
           }
         }
       };

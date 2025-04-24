@@ -88,6 +88,12 @@ var rng = std.Random.DefaultPrng.init(1);
 var gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
 
 pub fn main() !void {
+  try std.fs.cwd().writeFile(.{
+    .sub_path = std.fmt.comptimePrint("model_{x}.json", .{cnn.cnn_hash}),
+    .data = meta.printLayout(cnn.Tester, .{}),
+  });
+  try logger.writer.print("Hash: {x}\n", .{cnn.cnn_hash});
+
   const allocator = gpa.allocator();
   const tester = try getTester(allocator);
 

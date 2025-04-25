@@ -278,32 +278,29 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Estimates the pixel value at fractional coordinates in the input image.
     // Handles boundary conditions by clamping to the nearest valid pixel.
     fn interpolateBilinear(image: [ROWS][COLS]u8, r: f32, c: f32) u8 {
-      const r_: usize = @intFromFloat(r);
-      const c_: usize = @intFromFloat(c);
+      const clamped_r = std.math.clamp(r, 0.0, @as(f32, ROWS - 1));
+      const clamped_c = std.math.clamp(c, 0.0, @as(f32, COLS - 1));
 
-      // Get the fractional parts of the coordinates
-      const dr = r - @trunc(r);
-      const dc = c - @trunc(c);
+      const r_base: usize = @intFromFloat(clamped_r);
+      const c_base: usize = @intFromFloat(clamped_c);
 
-      const R1: usize = @min(ROWS - 1, r_);
-      const R2: usize = @min(ROWS - 1, r_ + 1);
-      const C1: usize = @min(COLS - 1, c_);
-      const C2: usize = @min(COLS - 1, c_ + 1);
+      const dr = clamped_r - @trunc(clamped_r);
+      const dc = clamped_c - @trunc(clamped_c);
 
-      const p11 = @as(f32, @floatFromInt(image[R1][C1]));
-      const p12 = @as(f32, @floatFromInt(image[R1][C2]));
-      const p21 = @as(f32, @floatFromInt(image[R2][C1]));
-      const p22 = @as(f32, @floatFromInt(image[R2][C2]));
+      const R1: usize = r_base;
+      const R2: usize = @min(ROWS - 1, r_base + 1);
+      const C1: usize = c_base;
+      const C2: usize = @min(COLS - 1, c_base + 1);
 
       // Perform bilinear interpolation
       // Interpolate horizontally first
-      const interpolated_top = (1.0 - dc) * p11 + dc * p12;
-      const interpolated_bottom = (1.0 - dc) * p21 + dc * p22;
+      const interpolated_top = (1.0 - dc) * @as(f32, @floatFromInt(image[R1][C1])) + dc * @as(f32, @floatFromInt(image[R1][C2]));
+      const interpolated_bottom = (1.0 - dc) * @as(f32, @floatFromInt(image[R2][C1])) + dc * @as(f32, @floatFromInt(image[R2][C2]));
 
       // Then interpolate vertically
       const interpolated_value = (1.0 - dr) * interpolated_top + dr * interpolated_bottom;
 
-      return @intFromFloat(std.math.clamp(interpolated_value, 0, 255));
+      return @intFromFloat(std.math.clamp(interpolated_value, 0.0, 255.0));
     }
 
     // A helper function to adjust the brightness of an image.

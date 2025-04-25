@@ -49,8 +49,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     fn applyMutation(self: *@This(), image: *[ROWS][COLS]u8, mutation_type: MutationTypes, rng: std.Random) void {
       switch (mutation_type) {
         .TranslateX => {
+          self.setImage(applyTranslateX(image, rng.intRangeAtMost(i32, -@as(i32, COLS)/4, @as(i32, COLS)/4)));
         },
         .TranslateY => {
+          self.setImage(applyTranslateY(image, rng.intRangeAtMost(i32, -@as(i32, ROWS)/4, @as(i32, ROWS)/4)));
         },
         .Scale => {
           self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
@@ -79,24 +81,17 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .Distort => {
         },
         .Filter => {
-          switch (rng.intRangeLessThan(u2, 0, 3)) {
-            0 => { // Brightness
-              self.setImage(adjustBrightness(image, rng.intRangeAtMost(u8, 0, 256 / 4), if (rng.boolean()) .positive else .negative));
-            },
-            1 => { // Contrast
-              self.setImage(adjustContrast(image, rng.float(f32) * 255, rng.float(f32) * 2 + 0.1));
-            },
-            2 => { // Gamma
-              self.setImage(adjustGamma(image, rng.float(f32) * 1.8 + 0.1));
-            },
-          }
+          self.setImage(switch (rng.intRangeLessThan(u2, 0, 3)) {
+            0 => adjustBrightness(image, rng.intRangeAtMost(u8, 0, 256 / 4), if (rng.boolean()) .positive else .negative), // Brightness
+            1 => adjustContrast(image, rng.float(f32) * 255, rng.float(f32) * 2 + 0.1), // Contrast
+            2 => adjustGamma(image, rng.float(f32) * 1.8 + 0.1), // Gamma
+          });
         },
         .Noise => {
-          if (rng.boolean()) {
-            self.setImage(addNoiseGaussian(rng, image, rng.float(f32) * 256/4));
-          } else {
-            self.setImage(addNoiseSaltAndPepper(rng, image, rng.float(f32) * 1/4));
-          }
+          self.setImage(switch (rng.int(u1)) {
+            0 => addNoiseGaussian(rng, image, rng.float(f32) * 256/4),
+            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 1/4),
+          });
         },
         .Blur => {
           switch (rng.int(u2)) {
@@ -109,14 +104,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
             2 => { // Motion Blur
               switch (rng.enumValue(EdgeBehaviour)) {
                 inline .repeat, .zero, .max => |eb| {
-                  switch (rng.int(u2)) {
-                    0 => { // Horizontal
-                      self.setImage(applyRowConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb));
-                    },
-                    1 => { // Vertical
-                      self.setImage(applyColumnConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb));
-                    },
-                  }
+                  self.setImage(switch (rng.int(u1)) {
+                    0 => applyRowConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb), // Horizontal
+                    1 => applyColumnConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb), // Vertical
+                  });
                 }
               }
             },
@@ -131,6 +122,45 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           }
         },
       }
+    }
+
+    // A helper function to translate an image horizontally.
+    // Areas outside the translated image within the output frame will be filled with black.
+    fn applyTranslateX(image: [ROWS][COLS]u8, delta_x: i32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r_out| {
+        inline for (0..COLS) |c_out| {
+          const r_in = @as(f32, r_out);
+          const c_in = @as(f32, c_out) - delta_x;
+
+          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
+            output_image[r_out][c_out] = image[r_in][c_in];
+          } else {
+            output_image[r_out][c_out] = 0; // Black
+          }
+        }
+      }
+      return output_image;
+    }
+
+    // A helper function to translate an image vertically.
+    // Areas outside the translated image within the output frame will be filled with black.
+    fn applyTranslateY(image: [ROWS][COLS]u8, delta_y: i32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+      inline for (0..ROWS) |r_out| {
+        inline for (0..COLS) |c_out| {
+          const r_in = @as(f32, r_out) - delta_y;
+          const c_in = @as(f32, c_out);
+
+          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
+            output_image[r_out][c_out] = image[r_in][c_in];
+          } else {
+            output_image[r_out][c_out] = 0; // Black
+          }
+        }
+      }
+      return output_image;
     }
 
     // A helper function to scale (resize) an image.

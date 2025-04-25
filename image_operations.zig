@@ -48,10 +48,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       @setEvalBranchQuota(1000_000);
       switch (mutation_type) {
         .TranslateX => {
-          self.setImage(applyTranslateX(image, rng.intRangeAtMost(i32, -@as(i32, COLS)/4, @as(i32, COLS)/4)));
+          self.setImage(applyTranslateX(image, rng.intRangeAtMost(u32, 0, COLS/4), if (rng.boolean()) .positive else .negative));
         },
         .TranslateY => {
-          self.setImage(applyTranslateY(image, rng.intRangeAtMost(i32, -@as(i32, ROWS)/4, @as(i32, ROWS)/4)));
+          self.setImage(applyTranslateY(image, rng.intRangeAtMost(u32, 0, ROWS/4), if (rng.boolean()) .positive else .negative));
         },
         .Scale => {
           self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
@@ -127,34 +127,19 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       }
     }
 
-    // A helper function to translate an image horizontally.
+    // A helper function to translate an image vertically.
     // Areas outside the translated image within the output frame will be filled with black.
-    fn applyTranslateX(image: [ROWS][COLS]u8, delta_x: i32) [ROWS][COLS]u8 {
+    fn applyTranslateX(image: [ROWS][COLS]u8, delta_y: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
       var output_image: [ROWS][COLS]u8 = undefined;
-
-      if (delta_x < 0) {
-        for (0..ROWS) |r_out| {
-          for (0..COLS) |c_out| {
-            const r_in = r_out;
-            const c_in = c_out + @as(usize, @intCast(-delta_x));
-
-            if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-              output_image[r_out][c_out] = image[r_in][c_in];
-            } else {
-              output_image[r_out][c_out] = 0; // Black
-            }
-          }
-        }
-      } else {
-        inline for (0..ROWS) |r_out| {
-          inline for (0..COLS) |c_out| {
-            const r_in = r_out;
-            const c_in = c_out - @as(usize, @intCast(delta_x));
-
-            if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-              output_image[r_out][c_out] = image[r_in][c_in];
-            } else {
-              output_image[r_out][c_out] = 0; // Black
+      switch (direction) {
+        inline .positive, .negative => |comptime_direction| {
+          for (0..ROWS) |r_out| {
+            for (0..COLS) |c_out| {
+              if ((comptime_direction == .positive and c_out < delta_y) or (comptime_direction == .negative and c_out >= COLS - delta_y)) {
+                output_image[r_out][c_out] = 0; // Black
+              } else {
+                output_image[r_out][c_out] = image[r_out][if (comptime_direction == .positive) c_out - delta_y else c_out + delta_y];
+              }
             }
           }
         }
@@ -162,34 +147,19 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       return output_image;
     }
 
-    // A helper function to translate an image vertically.
+    // A helper function to translate an image horizontally.
     // Areas outside the translated image within the output frame will be filled with black.
-    fn applyTranslateY(image: [ROWS][COLS]u8, delta_y: i32) [ROWS][COLS]u8 {
+    fn applyTranslateY(image: [ROWS][COLS]u8, delta_x: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
       var output_image: [ROWS][COLS]u8 = undefined;
-
-      if (delta_y < 0) {
-        for (0..ROWS) |r_out| {
-          for (0..COLS) |c_out| {
-            const r_in = r_out;
-            const c_in = c_out + @as(usize, @intCast(-delta_y));
-
-            if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-              output_image[r_out][c_out] = image[r_in][c_in];
-            } else {
-              output_image[r_out][c_out] = 0; // Black
-            }
-          }
-        }
-      } else {
-        inline for (0..ROWS) |r_out| {
-          inline for (0..COLS) |c_out| {
-            const r_in = r_out;
-            const c_in = c_out - @as(usize, @intCast(delta_y));
-
-            if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-              output_image[r_out][c_out] = image[r_in][c_in];
-            } else {
-              output_image[r_out][c_out] = 0; // Black
+      switch (direction) {
+        inline .positive, .negative => |comptime_direction| {
+          for (0..ROWS) |r_out| {
+            for (0..COLS) |c_out| {
+              if ((comptime_direction == .positive and r_out < delta_x) or (comptime_direction == .negative and r_out >= ROWS - delta_x)) {
+                output_image[r_out][c_out] = 0; // Black
+              } else {
+                output_image[r_out][c_out] = image[if (comptime_direction == .positive) r_out - delta_x else r_out + delta_x][c_out];
+              }
             }
           }
         }
@@ -645,8 +615,7 @@ test "applyTranslateX shifts image right" {
     .{0, 7, 8},
   };
 
-  const translated_image = Mutator.applyTranslateX(image, 1); // Shift right by 1
-
+  const translated_image = Mutator.applyTranslateX(image, 1, .positive); // Shift right by 1
   try std.testing.expectEqual(expected, translated_image);
 }
 
@@ -663,7 +632,7 @@ test "applyTranslateX shifts image left" {
     .{8, 9, 0},
   };
 
-  const translated_image = Mutator.applyTranslateX(image, -1); // Shift left by 1
+  const translated_image = Mutator.applyTranslateX(image, 1, .negative); // Shift left by 1
 
   try std.testing.expectEqual(expected, translated_image);
 }
@@ -681,7 +650,7 @@ test "applyTranslateY shifts image down" {
     .{4, 5, 6},
   };
 
-  const translated_image = Mutator.applyTranslateY(image, 1); // Shift down by 1
+  const translated_image = Mutator.applyTranslateY(image, 1, .positive); // Shift down by 1
 
   try std.testing.expectEqual(expected, translated_image);
 }
@@ -699,7 +668,7 @@ test "applyTranslateY shifts image up" {
     .{0, 0, 0},
   };
 
-  const translated_image = Mutator.applyTranslateY(image, -1); // Shift up by 1
+  const translated_image = Mutator.applyTranslateY(image, 1, .negative); // Shift up by 1
 
   try std.testing.expectEqual(expected, translated_image);
 }

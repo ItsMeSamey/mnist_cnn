@@ -56,6 +56,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
         },
         .Rotate => {
+          self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi / 2, rng.float(f32)/2 + 1/2, rng.float(f32)/2 + 1/2));
         },
         .Sharpen => {
           switch (mutation_type.data) {
@@ -157,6 +158,35 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           const c_in = c_scaled / scale_factor;
 
           if (r_in >= 0 and r_in < @as(f32, ROWS) and c_in >= 0 and c_in < @as(f32, COLS)) {
+            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
+          } else {
+            output_image[r_out][c_out] = 0;
+          }
+        }
+      }
+      return output_image;
+    }
+
+    // A helper function to rotate an image around a specified pivot.
+    // Areas outside the rotated image within the output frame will be filled with black.
+    fn applyRotate(image: [ROWS][COLS]u8, angle_radians: f32, pivot_x: f32, pivot_y: f32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      const cos_a = std.math.cos(angle_radians);
+      const sin_a = std.math.sin(angle_radians);
+
+      inline for (0..ROWS) |r_out| {
+        inline for (0..COLS) |c_out| {
+          const r_out_translated = @as(f32, r_out) - pivot_y;
+          const c_out_translated = @as(f32, c_out) - pivot_x;
+
+          const r_in_translated = r_out_translated * cos_a + c_out_translated * sin_a;
+          const c_in_translated = -r_out_translated * sin_a + c_out_translated * cos_a;
+
+          const r_in = r_in_translated + pivot_y;
+          const c_in = c_in_translated + pivot_x;
+
+          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
             output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
           } else {
             output_image[r_out][c_out] = 0;

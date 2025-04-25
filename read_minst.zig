@@ -3,7 +3,6 @@ const logger = @import("logger.zig");
 
 
 pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
-
   return struct {
     images: [16][ROWS][COLS]u8 = undefined,
     image_count: u8 = 0,
@@ -22,7 +21,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     const MutationsArrayLen = std.meta.fields(MutationTypes).len;
     const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
 
-    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random) [][ROWS][COLS]u8 {
+    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random) void {
       const random_bits = rng.int(MutationsIntType);
       var array: [MutationsArrayLen]?MutationTypes = undefined;
 
@@ -54,6 +53,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .TranslateY => {
         },
         .Scale => {
+          self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
         },
         .Rotate => {
         },
@@ -132,6 +132,72 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       }
     }
 
+    // A helper function to scale (resize) an image.
+    // This is a geometric transformation that requires resampling.
+    fn applyScale(image: [ROWS][COLS]u8, scale_factor: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
+      std.debug.assert(0 < position_x and position_x < 1);
+      std.debug.assert(0 < position_y and position_y < 1);
+
+      const scaled_rows = @as(f32, ROWS) * scale_factor;
+      const scaled_cols = @as(f32, COLS) * scale_factor;
+
+      const max_crop_top = scaled_rows - @as(f32, ROWS);
+      const max_crop_left = scaled_cols - @as(f32, COLS);
+
+      const crop_top_scaled = position_y * max_crop_top;
+      const crop_left_scaled = position_x * max_crop_left;
+
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r_out| {
+        inline for (0..COLS) |c_out| {
+          const r_scaled = @as(f32, r_out) + crop_top_scaled;
+          const c_scaled = @as(f32, c_out) + crop_left_scaled;
+          const r_in = r_scaled / scale_factor;
+          const c_in = c_scaled / scale_factor;
+
+          if (r_in >= 0 and r_in < @as(f32, ROWS) and c_in >= 0 and c_in < @as(f32, COLS)) {
+            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
+          } else {
+            output_image[r_out][c_out] = 0;
+          }
+        }
+      }
+      return output_image;
+    }
+
+    // Helper function for bilinear interpolation.
+    // Estimates the pixel value at fractional coordinates in the input image.
+    // Handles boundary conditions by clamping to the nearest valid pixel.
+    fn interpolateBilinear(image: [ROWS][COLS]u8, r: f32, c: f32) u8 {
+      const r_: usize = @intFromFloat(r);
+      const c_: usize = @intFromFloat(c);
+
+      // Get the fractional parts of the coordinates
+      const dr = r - @trunc(r);
+      const dc = c - @trunc(c);
+
+      const R1: usize = @min(ROWS - 1, r_);
+      const R2: usize = @min(ROWS - 1, r_ + 1);
+      const C1: usize = @min(COLS - 1, c_);
+      const C2: usize = @min(COLS - 1, c_ + 1);
+
+      const p11 = @as(f32, image[R1][C1]);
+      const p12 = @as(f32, image[R1][C2]);
+      const p21 = @as(f32, image[R2][C1]);
+      const p22 = @as(f32, image[R2][C2]);
+
+      // Perform bilinear interpolation
+      // Interpolate horizontally first
+      const interpolated_top = (1.0 - dc) * p11 + dc * p12;
+      const interpolated_bottom = (1.0 - dc) * p21 + dc * p22;
+
+      // Then interpolate vertically
+      const interpolated_value = (1.0 - dr) * interpolated_top + dr * interpolated_bottom;
+
+      return @intFromFloat(std.math.clamp(interpolated_value, 0, 255));
+    }
+
     // A helper function to adjust the brightness of an image.
     // This is a per-pixel operation.
     fn adjustBrightness(image: [ROWS][COLS]u8, delta: u8, direction: enum{positive, negative}) void {
@@ -172,6 +238,41 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           image[r][c] = gamma_lookup_table[image[r][c]];
         }
       }
+    }
+
+    // A helper function for adding gaussian noise to an image.
+    // Takes the image by value and returns a new image with Gaussian noise added.
+    fn addNoiseGaussian(rng: std.Random, image: [ROWS][COLS]u8, std_dev: f32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          const noised_value = @as(f32, image[r][c]) + rng.floatNorm(f32) * std_dev;
+          output_image[r][c] = @intFromFloat(std.math.clamp(noised_value, 0, 255));
+        }
+      }
+      return output_image;
+    }
+
+    // A helper function for adding salt-and-pepper noise to an image.
+    // Takes the image by value and returns a new image with salt-and-pepper noise added.
+    fn addNoiseSaltAndPepper(rng: std.Random, image: [ROWS][COLS]u8, probability: f32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          if (rng.float(f32) < probability) {
+            if (rng.boolean()) {
+              output_image[r][c] = 0;
+            } else {
+              output_image[r][c] = 255;
+            }
+          } else {
+            output_image[r][c] = image[r][c];
+          }
+        }
+      }
+      return output_image;
     }
 
     const EdgeBehaviour = enum{repeat, zero, max};
@@ -313,95 +414,6 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           }
         }
       }
-    }
-
-    // A helper function for adding gaussian noise to an image.
-    // Takes the image by value and returns a new image with Gaussian noise added.
-    fn addNoiseGaussian(rng: std.Random, image: [ROWS][COLS]u8, std_dev: f32) [ROWS][COLS]u8 {
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
-          const noised_value = @as(f32, image[r][c]) + rng.floatNorm(f32) * std_dev;
-          output_image[r][c] = @intFromFloat(std.math.clamp(noised_value, 0, 255));
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function for adding salt-and-pepper noise to an image.
-    // Takes the image by value and returns a new image with salt-and-pepper noise added.
-    fn addNoiseSaltAndPepper(rng: std.Random, image: [ROWS][COLS]u8, probability: f32) [ROWS][COLS]u8 {
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
-          if (rng.float(f32) < probability) {
-            if (rng.boolean()) {
-              output_image[r][c] = 0;
-            } else {
-              output_image[r][c] = 255;
-            }
-          } else {
-            output_image[r][c] = image[r][c];
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // Helper function for geometric transformations (example - needs full implementation)
-    // This function would take the original image and a mapping function.
-    fn applyGeometricTransform(image: *[ROWS][COLS]u8, mapping_func: anytype) void {
-      var output_image: [ROWS][COLS]u8 = undefined; // Or allocate dynamically
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          // Calculate the corresponding position in the input image
-          const input_coords = mapping_func(r, c);
-          const input_r: f32 = input_coords.r;
-          const input_c: f32 = input_coords.c;
-
-          // Check if the mapped coordinates are within the bounds of the original image
-          if (input_r >= 0 and input_r < ROWS and input_c >= 0 and input_c < COLS) {
-            // Use interpolation (e.g., bilinear) to get the pixel value
-            output_image[r][c] = interpolate(image, input_r, input_c);
-          } else {
-            // Handle pixels outside bounds (e.g., set to a background color)
-            output_image[r][c] = 0; // Black background
-          }
-        }
-      }
-      // Copy output_image back to the original image
-      // image.* = output_image;
-    }
-
-    // Helper function for interpolation (example - needs full implementation)
-    // This would perform bilinear interpolation for fractional pixel coordinates.
-    fn interpolate(image: *[ROWS][COLS]u8, r: f32, c: f32) u8 {
-      const r1: usize = @intCast(@floor(r));
-      const r2: usize = @intCast(@ceil(r));
-      const c1: usize = @intCast(@floor(c));
-      const c2: usize = @intCast(@ceil(c));
-
-      // Ensure coordinates are within bounds for interpolation
-      const R1 = std.math.clamp(r1, 0, ROWS - 1);
-      const R2 = std.math.clamp(r2, 0, ROWS - 1);
-      const C1 = std.math.clamp(c1, 0, COLS - 1);
-      const C2 = std.math.clamp(c2, 0, COLS - 1);
-
-
-      const p11 = @as(f32, image[R1][C1]);
-      const p12 = @as(f32, image[R1][C2]);
-      const p21 = @as(f32, image[R2][C1]);
-      const p22 = @as(f32, image[R2][C2]);
-
-      const dr = r - @floor(r);
-      const dc = c - @floor(c);
-
-      const interpolated_value = (1 - dr) * ((1 - dc) * p11 + dc * p12) + dr * ((1 - dc) * p21 + dc * p22);
-
-      return @intFromFloat(@trunc(interpolated_value));
     }
   };
 }

@@ -344,3 +344,7 @@ pub fn GetEqualizerWrapper(Iterator: type) type {
   };
 }
 
+pub fn getEqualizerWrapped(iterator: anytype) GetEqualizerWrapper(@TypeOf(iterator)) {
+  return .{ .iterator = iterator };
+}
+

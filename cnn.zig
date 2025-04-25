@@ -82,7 +82,7 @@ pub fn CNN(
 
             inline for (next.image, 0..) |row, i| {
               inline for (row, 0..) |val, j| {
-                input_buf[i][j] = @as(F, @floatFromInt(val));
+                input_buf[i][j] = @as(F, @floatFromInt(val)) / 255.0;
               }
             }
 
@@ -131,7 +131,7 @@ pub fn CNN(
           n += 1;
           inline for (next.image, 0..) |row, i| {
             inline for (row, 0..) |val, j| {
-              input_buf[i][j] = @as(F, @floatFromInt(val));
+              input_buf[i][j] = @as(F, @floatFromInt(val)) / 255.0;
             }
           }
           self.forward(&input_buf, &output_buf);

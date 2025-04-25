@@ -7,24 +7,48 @@ const MNIST = @import("read_minst.zig");
 const Loss = @import("functions_loss.zig");
 const Activation = @import("functions_activate.zig");
 
-const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
+pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.getLRFnWrapped(Layer.mergeAny(.{
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
-    Layer.getConvolver(8, 8, 4, 4, Activation.getPReLU(0.125)),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
+    Layer.mergeArray([_]Layer.LayerType{
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+    }),
   }), struct {
     pub fn f(F: type, L: type) type {
       return struct {
@@ -44,7 +68,7 @@ const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
 
 const MNISTIterator = MNIST.GetMinstIterator(28, 28);
 
-fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
+pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   var trainer: cnn.Trainer = undefined;
 
   if (try cnn.Tester.exists()) {
@@ -77,10 +101,13 @@ fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   defer mnist_iterator.free(allocator);
 
   inline for (0..8) |i| {
-    trainer.train(mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1))), .{
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1)));
+    const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
+    const equalized = MNIST.getEqualizerWrapped(mutator);
+    trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 22.5 / @exp2(@as(f64, @floatFromInt(i))),
-    }, false);
+      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+    }, true);
   }
 
   const tester = trainer.toTester();

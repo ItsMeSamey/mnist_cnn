@@ -35,10 +35,8 @@ pub fn getConvolver(
 
   return struct {
     pub fn getLayer(F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
-      comptime var out_width = (width - filter_x) / stride_x + 1;
-      if (out_width * stride_x < width) out_width += 1;
-      comptime var out_height = (height - filter_y) / stride_y + 1;
-      if (out_height * stride_y < height) out_height += 1;
+      const out_width = (width - filter_x) / stride_x + 1;
+      const out_height = (height - filter_y) / stride_y + 1;
 
       const Activate = function_getter(out_height * out_width, F);
 

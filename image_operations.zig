@@ -170,8 +170,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to scale (resize) an image.
     // This is a geometric transformation that requires resampling.
     fn applyScale(image: [ROWS][COLS]u8, scale_factor: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
-      std.debug.assert(0 < position_x and position_x < 1);
-      std.debug.assert(0 < position_y and position_y < 1);
+      std.debug.assert(0 <= position_x and position_x <= 1);
+      std.debug.assert(0 <= position_y and position_y <= 1);
 
       const scaled_rows = @as(f32, ROWS) * scale_factor;
       const scaled_cols = @as(f32, COLS) * scale_factor;

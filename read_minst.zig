@@ -80,6 +80,11 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .Filter => {
         },
         .Noise => {
+          if (rng.boolean()) {
+            self.setImage(addNoiseGaussian(rng, image, rng.float(f32) * 256/4));
+          } else {
+            self.setImage(addNoiseSaltAndPepper(rng, image, rng.float(f32) * 1/4));
+          }
         },
         .Blur => {
           switch (rng.int(u2)) {
@@ -256,6 +261,41 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           }
         }
       }
+    }
+
+    // A helper function for adding gaussian noise to an image.
+    // Takes the image by value and returns a new image with Gaussian noise added.
+    fn addNoiseGaussian(rng: std.Random, image: [ROWS][COLS]u8, std_dev: f32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          const noised_value = @as(f32, image[r][c]) + rng.floatNorm(f32) * std_dev;
+          output_image[r][c] = @intCast(u8, @max(0.0, @min(255.0, noised_value)));
+        }
+      }
+      return output_image;
+    }
+
+    // A helper function for adding salt-and-pepper noise to an image.
+    // Takes the image by value and returns a new image with salt-and-pepper noise added.
+    fn addNoiseSaltAndPepper(rng: std.Random, image: [ROWS][COLS]u8, probability: f32) [ROWS][COLS]u8 {
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          if (rng.float(f32) < probability) {
+            if (rng.boolean()) {
+              output_image[r][c] = 0;
+            } else {
+              output_image[r][c] = 255;
+            }
+          } else {
+            output_image[r][c] = image[r][c];
+          }
+        }
+      }
+      return output_image;
     }
 
     // Helper function for geometric transformations (example - needs full implementation)

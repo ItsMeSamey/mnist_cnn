@@ -1,6 +1,319 @@
 const std = @import("std");
 const logger = @import("logger.zig");
 
+
+pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
+
+  return struct {
+    images: [16][ROWS][COLS]u8 = undefined,
+    image_count: u8 = 0,
+    pub const MutationTypes = enum {
+      TranslateX = 1 << 0, // Left / Right
+      TranslateY = 1 << 1, // Up / Down
+      Scale = 1 << 2, // Zoom / Shrink
+      Rotate = 1 << 3, // Clockwise / Counter-Clockwise
+      Sharpen = 1 << 4, // Sharpen (2 variants)
+      Distort = 1 << 5, // Barrel / Pincushion
+      Filter = 1 << 6, // Brightness / Contrast
+      Noise = 1 << 7, // Add / Remove Noise
+      Blur = 1 << 8, // Gaussian Blur / Box Blur / Motion Blur / Lens Blur
+    };
+
+    const MutationsArrayLen = std.meta.fields(MutationTypes).len;
+    const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
+
+    pub fn randomlyMutate(self: *@This(), image: *[ROWS][COLS]u8, rng: std.Random) [][ROWS][COLS]u8 {
+      const random_bits = rng.int(WorstCaseBitsInt);
+      var array: [MutationsArrayLen]?MutationTypes = undefined;
+
+      inline for (0..MutationsArrayLen) |i| {
+        if (random_bits & (1 << i)) {
+          array[i] = @enumFromInt(1 << i);
+        } else {
+          array[i] = null;
+        }
+      }
+
+      rng.shuffle(MutationType, &array);
+
+      inline for (array) |mutation_type| {
+        self.applyMutation(image, mutation_type, rng);
+      }
+      return self.images[0..self.image_count];
+    }
+
+    fn setImage(self: *@This(), image: *[ROWS][COLS]u8) void {
+      self.images[self.image_count] = image;
+      self.image_count += 1;
+    }
+
+    fn applyMutation(self: *@This(), image: *[ROWS][COLS]u8, mutation_type: MutationTypes, rng: std.Random) void {
+      switch (mutation_type) {
+        .TranslateX => {
+        },
+        .TranslateY => {
+        },
+        .Scale => {
+        },
+        .Rotate => {
+        },
+        .Sharpen => {
+          switch (mutation_type.data) {
+            0 => { // Sharpen v1
+              automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{ 0, -1,  0},
+                .{-1,  4, -1},
+                .{ 0, -1,  0},
+              });
+            },
+            1 => { // Sharpen v2
+              automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{-1, -1, -1},
+                .{-1,  4, -1},
+                .{-1, -1, -1},
+              });
+            },
+          }
+        },
+        .Distort => {
+        },
+        .Filter => {
+        },
+        .Noise => {
+        },
+        .Blur => {
+          switch (rng.int(u2)) {
+            0 => { // Gaussian Blur
+              self.applySapetableConvolution(image, rng, [3]f32{1/4, 2/4, 1/4}, [3]f32{1/4, 2/4, 1/4}, .repeat);
+            },
+            1 => { // Box Blur
+              self.applySapetableConvolution(image, rng, [3]f32{1/3, 1/3, 1/3}, [3]f32{1/3, 1/3, 1/3}, .repeat);
+            },
+            2 => { // Motion Blur
+              switch (rng.enumValue(EdgeBehaviour)) {
+                inline .repeat, .zero, .max => |eb| {
+                  switch (rng.int(u2)) {
+                    0 => { // Horizontal
+                      self.setImage(applyRowConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb));
+                    },
+                    1 => { // Vertical
+                      self.setImage(applyColumnConvolution(image, [4]f32{1/4, 1/4, 1/4, 1/4}, eb));
+                    },
+                  }
+                }
+              }
+            },
+            3 => { // Lens Blur
+              automaticallyApplyConvolution(rng, image, [4][4]f32{
+                .{0,    1/12, 1/12,    0},
+                .{1/12, 1/12, 1/12, 1/12},
+                .{1/12, 1/12, 1/12, 1/12},
+                .{0,    1/12, 1/12,    0}
+              });
+            },
+          }
+        },
+      }
+    }
+
+    const EdgeBehaviour = enum{repeat, zero, max};
+
+    // Helper function for 2D convolution
+    // Does not apply any normalization, clamps the result instead
+    fn applyConvolution(image: [ROWS][COLS]u8, kernel: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      const kernel_rows = kernel.len;
+      const kernel_cols = kernel[0].len;
+      const row_offset = kernel_rows / 2;
+      const col_offset = kernel_cols / 2;
+
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          var sum: f32 = 0.0;
+          inline for (0..kernel_rows) |kr| {
+            inline for (0..kernel_cols) |kc| {
+              if (r + kr < row_offset or c + kc < col_offset or r + kr >= ROWS + row_offset or c + kc >= COLS + col_offset) {
+                switch (edge_behaviour) {
+                  .repeat => {
+                    sum += @as(f32, image[if (r + kr < row_offset) 0 else ROWS - 1][if (c + kc < col_offset) 0 else COLS - 1]) * kernel[kr][kc];
+                  },
+                  .zero => {
+                    // Skip
+                  },
+                  .max => {
+                    sum += 255.0 * kernel[kr][kc];
+                  },
+                }
+              } else {
+                sum += @as(f32, image[r + kr - row_offset][c + kc - col_offset]) * kernel[kr][kc];
+              }
+            }
+          }
+          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+        }
+      }
+      return output_image;
+    }
+
+    // Helper function for 2D convolution
+    // Sets the images automatically
+    fn automaticallyApplyConvolution(self: *@This(), rng: std.Random, image: [ROWS][COLS]u8, kernel: anytype) void {
+      switch (rng.enumValue(EdgeBehaviour)) {
+        inline .repeat, .zero, .max => |eb| setImage(self.setImage(applyConvolution(image, kernel, eb))),
+      }
+    }
+
+    // Helper function for row-wise 1D convolution (for separable kernels)
+    // Takes the image by value and returns a new image.
+    fn applyRowConvolution(image: [ROWS][COLS]u8, kernel_r: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      const kernel_len = kernel_r.len;
+      const col_offset = kernel_len / 2;
+
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          var sum: f32 = 0.0;
+          inline for (0..kernel_len) |kc| {
+            const image_c: i32 = @intCast(i32, c) + @intCast(i32, kc) - @intCast(i32, col_offset);
+            if (c + kc < col_offset or c + kc >= COLS + col_offset) {
+              switch (edge_behaviour) {
+                .repeat => {
+                  sum += @as(f32, image[r][if (c + kc < col_offset) 0 else COLS - 1]) * kernel_r[kc];
+                },
+                .zero => {
+                  // Skip
+                },
+                .max => {
+                  sum += 255.0 * kernel_r[kc];
+                },
+              }
+            } else {
+              sum += @as(f32, image[r][c + kc - col_offset]) * kernel_r[kc];
+            }
+          }
+          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+        }
+      }
+      return output_image;
+    }
+
+    // Helper function for column-wise 1D convolution (for separable kernels)
+    // Takes the image by value and returns a new image.
+    fn applyColumnConvolution(image: [ROWS][COLS]u8, kernel_c: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      const kernel_len = kernel_c.len;
+      const row_offset = kernel_len / 2;
+
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          var sum: f32 = 0.0;
+          inline for (0..kernel_len) |kr| {
+            if (r + kr < row_offset or r + kr >= ROWS + row_offset) {
+              switch (edge_behaviour) {
+                .repeat => {
+                  sum += @as(f32, image[if (r + kr < row_offset) 0 else ROWS - 1][c]) * kernel_c[kr];
+                },
+                .zero => {
+                  // Skip
+                },
+                .max => {
+                  sum += 255.0 * kernel_c[kr];
+                },
+              }
+            } else {
+              sum += @as(f32, image[r + kr - row_offset][c]) * kernel_c[kr];
+            }
+          }
+          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+        }
+      }
+      return output_image;
+    }
+
+    // Helper function for 1D convolution
+    // Sets the images automatically
+    fn applySapetableConvolution(
+      self: *@This(),
+      rng: std.Random,
+      image: [ROWS][COLS]u8,
+      kernel_r: anytype, kernel_c: anytype,
+    ) void {
+      switch (rng.enumValue(EdgeBehaviour)) {
+        inline .repeat, .zero, .max => |eb1| {
+          switch (rng.enumValue(EdgeBehaviour)) {
+            inline .repeat, .zero, .max => |eb2| {
+              if (rng.boolean()) {
+                setImage(applyColumnConvolution(image, kernel_c, eb1));
+                setImage(applyRowConvolution(self.images[self.image_count - 1], kernel_r, eb2));
+              } else {
+                setImage(applyRowConvolution(image, kernel_r, eb1));
+                setImage(applyColumnConvolution(self.images[self.image_count - 1], kernel_c, eb2));
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Helper function for geometric transformations (example - needs full implementation)
+    // This function would take the original image and a mapping function.
+    fn applyGeometricTransform(image: *[ROWS][COLS]u8, mapping_func: anytype) void {
+      var output_image: [ROWS][COLS]u8 = undefined; // Or allocate dynamically
+
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
+          // Calculate the corresponding position in the input image
+          const input_coords = mapping_func(r, c);
+          const input_r: f32 = input_coords.r;
+          const input_c: f32 = input_coords.c;
+
+          // Check if the mapped coordinates are within the bounds of the original image
+          if (input_r >= 0 and input_r < ROWS and input_c >= 0 and input_c < COLS) {
+            // Use interpolation (e.g., bilinear) to get the pixel value
+            output_image[r][c] = interpolate(image, input_r, input_c);
+          } else {
+            // Handle pixels outside bounds (e.g., set to a background color)
+            output_image[r][c] = 0; // Black background
+          }
+        }
+      }
+      // Copy output_image back to the original image
+      // image.* = output_image;
+    }
+
+    // Helper function for interpolation (example - needs full implementation)
+    // This would perform bilinear interpolation for fractional pixel coordinates.
+    fn interpolate(image: *[ROWS][COLS]u8, r: f32, c: f32) u8 {
+      const r1 = @intCast(usize, @floor(r));
+      const r2 = @intCast(usize, @ceil(r));
+      const c1 = @intCast(usize, @floor(c));
+      const c2 = @intCast(usize, @ceil(c));
+
+      // Ensure coordinates are within bounds for interpolation
+      const R1 = @max(0, @min(ROWS - 1, r1));
+      const R2 = @max(0, @min(ROWS - 1, r2));
+      const C1 = @max(0, @min(COLS - 1, c1));
+      const C2 = @max(0, @min(COLS - 1, c2));
+
+
+      const p11 = @as(f32, image[R1][C1]);
+      const p12 = @as(f32, image[R1][C2]);
+      const p21 = @as(f32, image[R2][C1]);
+      const p22 = @as(f32, image[R2][C2]);
+
+      const dr = r - @floor(r);
+      const dc = c - @floor(c);
+
+      const interpolated_value = (1 - dr) * ((1 - dc) * p11 + dc * p12) + dr * ((1 - dc) * p21 + dc * p22);
+
+      return @intCast(u8, @round(interpolated_value));
+    }
+  };
+}
+
 /// This function generates a struct that can be used to load minst dataset 
 pub fn GetMinstIterator(comptime ROWS: u32, comptime COLS: u32) type {
   const alignment = @alignOf([ROWS][COLS]u8);
@@ -116,16 +429,27 @@ pub fn GetMinstIterator(comptime ROWS: u32, comptime COLS: u32) type {
       pub fn next(self: *@This()) ?NextResult {
         if (self.remaining == 0) return null;
         self.remaining -= 1;
-        const index = self.rng.intRangeLessThan(u32, 0, self.count);
-        return .{
-          .image = @ptrCast(self.data[index * (ROWS * COLS) ..][0..ROWS * COLS].ptr),
-          .label = self.labels[index],
-        };
+        const index = self.rng.intRangeLessThan(u32, 0, self.count*2);
+        if (index < self.count) {
+          return .{
+            .image = @ptrCast(self.data[index * (ROWS * COLS) ..][0..ROWS * COLS].ptr),
+            .label = self.labels[index],
+          };
+        } else {
+          return self.mutate(.{
+            .image = @ptrCast(self.data[index - self.count * (ROWS * COLS) ..][0..ROWS * COLS].ptr),
+            .label = self.labels[index - self.count],
+          });
+        }
       }
 
-      pub fn hasNext(self: *@This()) bool {
+      pub fn hasNext(self: *@This(), result: NextResult) NextResult {
+        var retval = result;
+        switch (self.rng.intRangeLessThan(u32, 0, 2)) {
         return self.remaining != 0;
       }
+
+      fn mutate(self: *@This(),) void {}
     };
 
     pub fn randomIterator(self: *@This(), rng: std.Random, count: u32) RandomIterator {

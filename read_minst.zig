@@ -79,6 +79,9 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           }
         },
         .Distort => {
+          const strength = rng.float(f32) - 0.5;
+          if (std.math.abs(strength) < 0.01) strength = std.math.sign(strength) * 0.01;
+          self.setImage(applyBarrelPincushionDistort(image, strength));
         },
         .Filter => {
           self.setImage(switch (rng.intRangeLessThan(u2, 0, 3)) {
@@ -220,6 +223,50 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
             output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
           } else {
             output_image[r_out][c_out] = 0;
+          }
+        }
+      }
+      return output_image;
+    }
+
+    // A helper function to apply barrel distortion to an image.
+    // Areas outside the distorted image within the output frame will be filled with black.
+    // positive strength values increase barrel distortion.
+    // negative strength values increase pincushion distortion.
+    // 0 is no distortion.
+    fn applyBarrelPincushionDistort(image: [ROWS][COLS]u8, strength: f32) [ROWS][COLS]u8 {
+      if (strength == 0) return image;
+      var output_image: [ROWS][COLS]u8 = undefined;
+
+      const center_x = @as(f32, COLS) / 2;
+      const center_y = @as(f32, ROWS) / 2;
+      const max_radius = std.math.sqrt(center_x * center_x + center_y * center_y);
+
+      inline for (0..ROWS) |r_out| {
+        inline for (0..COLS) |c_out| {
+          const x_out = @as(f32, c_out) - center_x;
+          const y_out = @as(f32, r_out) - center_y;
+          const dist = std.math.sqrt(x_out * x_out + y_out * y_out);
+          const distortion_factor = strength * std.math.pow(dist / max_radius, 2.0);
+
+          // This is an approximation; more accurate inverse models exist.
+          const r_in_distorted = dist * (1.0 + distortion_factor);
+
+          // Calculate the angle of the pixel relative to the center
+          const angle = if (dist == 0.0) 0.0 else std.math.atan2(y_out, x_out);
+
+          // Cartesian coordinates in the original image relative to the center
+          const x_in = r_in_distorted * std.math.cos(angle);
+          const y_in = r_in_distorted * std.math.sin(angle);
+
+          // Translate back to the original image coordinate system
+          const c_in = x_in + center_x;
+          const r_in = y_in + center_y;
+
+          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
+            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
+          } else {
+            output_image[r_out][c_out] = 0; // Black
           }
         }
       }

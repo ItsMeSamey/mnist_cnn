@@ -1,0 +1,401 @@
+[{
+  "name": "layer",
+  "offset": 0,
+  "info": [{
+    "name": "sequential_merged_layers",
+    "offset": 0,
+    "info": [{
+      "name": "0",
+      "offset": 0,
+      "info": [{
+        "name": "layer",
+        "offset": 0,
+        "info": [{
+          "name": "parallel_merged_layers",
+          "offset": 0,
+          "info": [{
+            "name": "0",
+            "offset": 0,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "1",
+            "offset": 272,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "2",
+            "offset": 544,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "3",
+            "offset": 816,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "4",
+            "offset": 1088,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "5",
+            "offset": 1360,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "6",
+            "offset": 1632,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "7",
+            "offset": 1904,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "8",
+            "offset": 2176,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          },{
+            "name": "9",
+            "offset": 2448,
+            "info": [{
+              "name": "sequential_merged_layers",
+              "offset": 0,
+              "info": [{
+                "name": "0",
+                "offset": 0,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              },{
+                "name": "1",
+                "offset": 136,
+                "info": [{
+                  "name": "filter",
+                  "offset": 0,
+                  "info": "[4][4]f64"
+                },{
+                  "name": "bias",
+                  "offset": 128,
+                  "info": "f64"
+                }]
+              }]
+            }]
+          }]
+        }]
+      }]
+    },{
+      "name": "1",
+      "offset": 2720,
+      "info": [{
+        "name": "weights",
+        "offset": 0,
+        "info": "[196][250]f64"
+      },{
+        "name": "biases",
+        "offset": 392000,
+        "info": "[196]f64"
+      }]
+    },{
+      "name": "2",
+      "offset": 396288,
+      "info": [{
+        "name": "weights",
+        "offset": 0,
+        "info": "[196][196]f64"
+      },{
+        "name": "biases",
+        "offset": 307328,
+        "info": "[196]f64"
+      }]
+    },{
+      "name": "3",
+      "offset": 705184,
+      "info": [{
+        "name": "weights",
+        "offset": 0,
+        "info": "[49][196]f64"
+      },{
+        "name": "biases",
+        "offset": 76832,
+        "info": "[49]f64"
+      }]
+    },{
+      "name": "4",
+      "offset": 782408,
+      "info": [{
+        "name": "weights",
+        "offset": 0,
+        "info": "[49][49]f64"
+      },{
+        "name": "biases",
+        "offset": 19208,
+        "info": "[49]f64"
+      }]
+    },{
+      "name": "5",
+      "offset": 802008,
+      "info": [{
+        "name": "weights",
+        "offset": 0,
+        "info": "[10][49]f64"
+      },{
+        "name": "biases",
+        "offset": 3920,
+        "info": "[10]f64"
+      }]
+    }]
+  }]
+}]

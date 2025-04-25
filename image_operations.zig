@@ -130,11 +130,12 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to translate an image vertically.
     // Areas outside the translated image within the output frame will be filled with black.
     fn applyTranslateX(image: [ROWS][COLS]u8, delta_y: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
       switch (direction) {
         inline .positive, .negative => |comptime_direction| {
-          for (0..ROWS) |r_out| {
-            for (0..COLS) |c_out| {
+          inline for (0..ROWS) |r_out| {
+            inline for (0..COLS) |c_out| {
               if ((comptime_direction == .positive and c_out < delta_y) or (comptime_direction == .negative and c_out >= COLS - delta_y)) {
                 output_image[r_out][c_out] = 0; // Black
               } else {
@@ -150,11 +151,12 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to translate an image horizontally.
     // Areas outside the translated image within the output frame will be filled with black.
     fn applyTranslateY(image: [ROWS][COLS]u8, delta_x: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
       switch (direction) {
         inline .positive, .negative => |comptime_direction| {
-          for (0..ROWS) |r_out| {
-            for (0..COLS) |c_out| {
+          inline for (0..ROWS) |r_out| {
+            inline for (0..COLS) |c_out| {
               if ((comptime_direction == .positive and r_out < delta_x) or (comptime_direction == .negative and r_out >= ROWS - delta_x)) {
                 output_image[r_out][c_out] = 0; // Black
               } else {
@@ -170,6 +172,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to scale (resize) an image.
     // This is a geometric transformation that requires resampling.
     fn applyScale(image: [ROWS][COLS]u8, scale_factor: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       std.debug.assert(0 <= position_x and position_x <= 1);
       std.debug.assert(0 <= position_y and position_y <= 1);
 
@@ -204,6 +207,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to rotate an image around a specified pivot.
     // Areas outside the rotated image within the output frame will be filled with black.
     fn applyRotate(image: [ROWS][COLS]u8, angle_radians: f32, pivot_x: f32, pivot_y: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
       const cos_a = std.math.cos(angle_radians);
@@ -236,6 +240,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // negative strength values increase pincushion distortion.
     // 0 is no distortion.
     fn applyBarrelPincushionDistort(image: [ROWS][COLS]u8, strength: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       if (strength == 0) return image;
       var output_image: [ROWS][COLS]u8 = undefined;
 
@@ -278,6 +283,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Estimates the pixel value at fractional coordinates in the input image.
     // Handles boundary conditions by clamping to the nearest valid pixel.
     fn interpolateBilinear(image: [ROWS][COLS]u8, r: f32, c: f32) u8 {
+      @setEvalBranchQuota(1000_000);
       const clamped_r = std.math.clamp(r, 0.0, @as(f32, ROWS - 1));
       const clamped_c = std.math.clamp(c, 0.0, @as(f32, COLS - 1));
 
@@ -306,6 +312,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to adjust the brightness of an image.
     // This is a per-pixel operation.
     fn adjustBrightness(image: [ROWS][COLS]u8, delta: u8, direction: enum{positive, negative}) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var retval: [ROWS][COLS]u8 = undefined;
 
       inline for (0..ROWS) |r| {
@@ -323,6 +330,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to adjust the contrast of an image.
     // This is a per-pixel operation, often centered around the middle gray value (128 for u8).
     fn adjustContrast(image: [ROWS][COLS]u8, pivot: f32, factor: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var retval: [ROWS][COLS]u8 = undefined;
 
       inline for (0..ROWS) |r| {
@@ -339,6 +347,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // This is a non-linear per-pixel operation.
     // Values < 1 lighten the image, values > 1 darken the image. Should be > 0.
     fn adjustGamma(image: [ROWS][COLS]u8, gamma: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var gamma_lookup_table: [256]u8 = undefined;
       inline for (0..256) |i| {
         const corrected_value = std.math.pow(f32, @as(f32, i) / 255, gamma);
@@ -360,6 +369,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function for adding gaussian noise to an image.
     // Takes the image by value and returns a new image with Gaussian noise added.
     fn addNoiseGaussian(rng: std.Random, image: [ROWS][COLS]u8, std_dev: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
       inline for (0..ROWS) |r| {
@@ -374,6 +384,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function for adding salt-and-pepper noise to an image.
     // Takes the image by value and returns a new image with salt-and-pepper noise added.
     fn addNoiseSaltAndPepper(rng: std.Random, image: [ROWS][COLS]u8, probability: f32) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
       inline for (0..ROWS) |r| {
@@ -397,6 +408,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Helper function for 2D convolution
     // Does not apply any normalization, clamps the result instead
     fn applyConvolution(image: [ROWS][COLS]u8, kernel: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       const kernel_rows = kernel.len;
       const kernel_cols = kernel[0].len;
       const row_offset = kernel_rows / 2;
@@ -435,6 +447,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Helper function for 2D convolution
     // Sets the images automatically
     fn automaticallyApplyConvolution(self: *@This(), rng: std.Random, image: [ROWS][COLS]u8, kernel: anytype) void {
+      @setEvalBranchQuota(1000_000);
       switch (rng.enumValue(EdgeBehaviour)) {
         inline .repeat, .zero, .max => |eb| self.setImage(applyConvolution(image, kernel, eb)),
       }
@@ -443,6 +456,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Helper function for row-wise 1D convolution (for separable kernels)
     // Takes the image by value and returns a new image.
     fn applyRowConvolution(image: [ROWS][COLS]u8, kernel_r: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       const kernel_len = kernel_r.len;
       const col_offset = kernel_len / 2;
 
@@ -477,6 +491,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Helper function for column-wise 1D convolution (for separable kernels)
     // Takes the image by value and returns a new image.
     fn applyColumnConvolution(image: [ROWS][COLS]u8, kernel_c: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
+      @setEvalBranchQuota(1000_000);
       const kernel_len = kernel_c.len;
       const row_offset = kernel_len / 2;
 
@@ -516,6 +531,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       image: [ROWS][COLS]u8,
       kernel_r: anytype, kernel_c: anytype,
     ) void {
+      @setEvalBranchQuota(1000_000);
       switch (rng.enumValue(EdgeBehaviour)) {
         inline .repeat, .zero, .max => |eb1| {
           switch (rng.enumValue(EdgeBehaviour)) {
@@ -546,6 +562,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
 // Helper function to create a simple test image
 fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][COLS]u8 {
+  @setEvalBranchQuota(1000_000);
   var image: [ROWS][COLS]u8 = undefined;
   inline for (0..ROWS) |r| {
     inline for (0..COLS) |c| {
@@ -557,6 +574,7 @@ fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][C
 
 // Helper function to create a gradient test image
 fn create_gradient_image(comptime ROWS: u32, comptime COLS: u32) [ROWS][COLS]u8 {
+  @setEvalBranchQuota(1000_000);
   var image: [ROWS][COLS]u8 = undefined;
   inline for (0..ROWS) |r| {
     inline for (0..COLS) |c| {

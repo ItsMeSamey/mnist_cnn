@@ -7,7 +7,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
   return struct {
     images: [16][ROWS][COLS]u8 = undefined,
     image_count: u8 = 0,
-    pub const MutationTypes = enum {
+    pub const MutationTypes = enum(u9) {
       TranslateX = 1 << 0, // Left / Right
       TranslateY = 1 << 1, // Up / Down
       Scale = 1 << 2, // Zoom / Shrink
@@ -23,7 +23,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
 
     pub fn randomlyMutate(self: *@This(), image: *[ROWS][COLS]u8, rng: std.Random) [][ROWS][COLS]u8 {
-      const random_bits = rng.int(WorstCaseBitsInt);
+      const random_bits = rng.int(MutationsIntType);
       var array: [MutationsArrayLen]?MutationTypes = undefined;
 
       inline for (0..MutationsArrayLen) |i| {
@@ -34,7 +34,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         }
       }
 
-      rng.shuffle(MutationType, &array);
+      rng.shuffle(MutationTypes, &array);
 
       inline for (array) |mutation_type| {
         self.applyMutation(image, mutation_type, rng);
@@ -155,7 +155,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               }
             }
           }
-          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+          output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
         }
       }
       return output_image;
@@ -181,7 +181,6 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         inline for (0..COLS) |c| {
           var sum: f32 = 0.0;
           inline for (0..kernel_len) |kc| {
-            const image_c: i32 = @intCast(i32, c) + @intCast(i32, kc) - @intCast(i32, col_offset);
             if (c + kc < col_offset or c + kc >= COLS + col_offset) {
               switch (edge_behaviour) {
                 .repeat => {
@@ -198,7 +197,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               sum += @as(f32, image[r][c + kc - col_offset]) * kernel_r[kc];
             }
           }
-          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+          output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
         }
       }
       return output_image;
@@ -232,7 +231,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               sum += @as(f32, image[r + kr - row_offset][c]) * kernel_c[kr];
             }
           }
-          output_image[r][c] = @intCast(u8, @max(0, @min(255, @round(sum))));
+        output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
         }
       }
       return output_image;
@@ -271,7 +270,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       inline for (0..ROWS) |r| {
         inline for (0..COLS) |c| {
           const noised_value = @as(f32, image[r][c]) + rng.floatNorm(f32) * std_dev;
-          output_image[r][c] = @intCast(u8, @max(0.0, @min(255.0, noised_value)));
+          output_image[r][c] = @intFromFloat(@max(0, @min(255, noised_value)));
         }
       }
       return output_image;
@@ -327,10 +326,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // Helper function for interpolation (example - needs full implementation)
     // This would perform bilinear interpolation for fractional pixel coordinates.
     fn interpolate(image: *[ROWS][COLS]u8, r: f32, c: f32) u8 {
-      const r1 = @intCast(usize, @floor(r));
-      const r2 = @intCast(usize, @ceil(r));
-      const c1 = @intCast(usize, @floor(c));
-      const c2 = @intCast(usize, @ceil(c));
+      const r1: usize = @intCast(@floor(r));
+      const r2: usize = @intCast(@ceil(r));
+      const c1: usize = @intCast(@floor(c));
+      const c2: usize = @intCast(@ceil(c));
 
       // Ensure coordinates are within bounds for interpolation
       const R1 = @max(0, @min(ROWS - 1, r1));
@@ -349,7 +348,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       const interpolated_value = (1 - dr) * ((1 - dc) * p11 + dc * p12) + dr * ((1 - dc) * p21 + dc * p22);
 
-      return @intCast(u8, @round(interpolated_value));
+      return @intFromFloat(@trunc(interpolated_value));
     }
   };
 }
@@ -483,13 +482,9 @@ pub fn GetMinstIterator(comptime ROWS: u32, comptime COLS: u32) type {
         }
       }
 
-      pub fn hasNext(self: *@This(), result: NextResult) NextResult {
-        var retval = result;
-        switch (self.rng.intRangeLessThan(u32, 0, 2)) {
+      pub fn hasNext(self: *@This()) bool {
         return self.remaining != 0;
       }
-
-      fn mutate(self: *@This(),) void {}
     };
 
     pub fn randomIterator(self: *@This(), rng: std.Random, count: u32) RandomIterator {

@@ -252,19 +252,19 @@ pub fn GetMutatorWrapper(Iterator: type, options: MutatorWrapperOptions) type {
       if (self.mutator.image_count != 0) {
         self.mutator.image_count -= 1;
         return .{
-          .image = self.mutator.images[self.mutator.image_count],
+          .image = &self.mutator.images[self.mutator.image_count],
           .label = self.last_label,
         };
       }
 
       const result = self.iterator.next() orelse return null;
-      if (if (options.mutation_chance == 0.5) self.getRng().boolean() else self.getRng().float(f32) < options.mutation_chance) {
+      if (options.mutation_chance >= 1 or if (options.mutation_chance == 0.5) self.getRng().boolean() else self.getRng().float(f32) < options.mutation_chance) {
         self.last_label = result.label;
-        self.mutator.randomlyMutate(result.image, self.getRng());
+        self.mutator.randomlyMutate(result.image.*, self.getRng());
         if (!options.keep_original and self.mutator.image_count != 0) {
           self.mutator.image_count -= 1;
           return .{
-            .image = self.mutator.images[self.mutator.image_count],
+            .image = &self.mutator.images[self.mutator.image_count],
             .label = self.last_label,
           };
         }
@@ -306,7 +306,7 @@ pub fn GetEqualizerWrapper(Iterator: type) type {
           const value = self.iterator.next() orelse {self.iterator.reset(); continue;};
           if (self.labels_counts[value.label] > 0) {
             self.labels_counts[value.label] -= 1;
-            if (self.labels_counts == [10]u32{0} ** 10) self.done = true;
+            if (std.meta.eql(self.labels_counts, [_]u32{0} ** self.labels_counts.len)) self.done = true;
             return value;
           }
         }
@@ -320,8 +320,12 @@ pub fn GetEqualizerWrapper(Iterator: type) type {
             min_count = count;
           }
         }
-        for (self.labels_counts) |*count| {
-          count.* -= min_count;
+        for (0..self.labels_counts.len) |i| {
+          self.labels_counts[i] -= min_count;
+        }
+        if (std.meta.eql(self.labels_counts, [_]u32{0} ** self.labels_counts.len)) {
+          self.done = true;
+          return null;
         }
         return self.next();
       };
@@ -333,7 +337,7 @@ pub fn GetEqualizerWrapper(Iterator: type) type {
 
     pub fn reset(self: *@This()) void {
       self.iterator.reset();
-      self.labels_counts = [_]u32{0} ** 10;
+      self.labels_counts = [_]u32{0} ** self.labels_counts.len;
       self.sub_done = false;
       self.done = false;
     }

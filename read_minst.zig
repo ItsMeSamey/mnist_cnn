@@ -22,7 +22,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     const MutationsArrayLen = std.meta.fields(MutationTypes).len;
     const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
 
-    pub fn randomlyMutate(self: *@This(), image: *[ROWS][COLS]u8, rng: std.Random) [][ROWS][COLS]u8 {
+    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random) [][ROWS][COLS]u8 {
       const random_bits = rng.int(MutationsIntType);
       var array: [MutationsArrayLen]?MutationTypes = undefined;
 
@@ -78,6 +78,17 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .Distort => {
         },
         .Filter => {
+          switch (rng.intRangeLessThan(u2, 0, 3)) {
+            0 => { // Brightness
+              self.setImage(adjustBrightness(image, rng.intRangeAtMost(u8, 0, 256 / 4), if (rng.boolean()) .positive else .negative));
+            },
+            1 => { // Contrast
+              self.setImage(adjustContrast(image, rng.float(f32) * 255, rng.float(f32) * 2 + 0.1));
+            },
+            2 => { // Gamma
+              self.setImage(adjustGamma(image, rng.float(f32) * 1.8 + 0.1));
+            },
+          }
         },
         .Noise => {
           if (rng.boolean()) {
@@ -121,6 +132,48 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       }
     }
 
+    // A helper function to adjust the brightness of an image.
+    // This is a per-pixel operation.
+    fn adjustBrightness(image: [ROWS][COLS]u8, delta: u8, direction: enum{positive, negative}) void {
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          image[r][c] = switch (direction) {
+            .positive => image[r][c] +| delta,
+            .negative => image[r][c] -| delta,
+          };
+        }
+      }
+    }
+
+    // A helper function to adjust the contrast of an image.
+    // This is a per-pixel operation, often centered around the middle gray value (128 for u8).
+    fn adjustContrast(image: [ROWS][COLS]u8, pivot: f32, factor: f32) void {
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          const adjusted_pixel = (@as(f32, image[r][c]) - pivot) * factor + pivot;
+          image[r][c] = @intFromFloat(std.math.clamp(adjusted_pixel, 0, 255));
+        }
+      }
+    }
+
+    // A helper function to adjust the gamma level of an image.
+    // This is a non-linear per-pixel operation.
+    // Values < 1 lighten the image, values > 1 darken the image. Should be > 0.
+    fn adjustGamma(image: anytype, gamma: f32) void {
+      var gamma_lookup_table: [256]u8 = undefined;
+      inline for (0..256) |i| {
+        const corrected_value = std.math.pow(@as(f32, i) / 255, gamma);
+        gamma_lookup_table[i] = @intFromFloat(std.math.clamp(corrected_value * 255, 0, 255));
+      }
+
+      // Iterate through each pixel of the image and apply the gamma correction
+      inline for (0..ROWS) |r| {
+        inline for (0..COLS) |c| {
+          image[r][c] = gamma_lookup_table[image[r][c]];
+        }
+      }
+    }
+
     const EdgeBehaviour = enum{repeat, zero, max};
 
     // Helper function for 2D convolution
@@ -155,7 +208,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               }
             }
           }
-          output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
+          output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
         }
       }
       return output_image;
@@ -197,7 +250,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               sum += @as(f32, image[r][c + kc - col_offset]) * kernel_r[kc];
             }
           }
-          output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
+          output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
         }
       }
       return output_image;
@@ -231,7 +284,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               sum += @as(f32, image[r + kr - row_offset][c]) * kernel_c[kr];
             }
           }
-        output_image[r][c] = @intFromFloat(@max(0, @min(255, sum)));
+        output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
         }
       }
       return output_image;
@@ -270,7 +323,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       inline for (0..ROWS) |r| {
         inline for (0..COLS) |c| {
           const noised_value = @as(f32, image[r][c]) + rng.floatNorm(f32) * std_dev;
-          output_image[r][c] = @intFromFloat(@max(0, @min(255, noised_value)));
+          output_image[r][c] = @intFromFloat(std.math.clamp(noised_value, 0, 255));
         }
       }
       return output_image;
@@ -332,10 +385,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       const c2: usize = @intCast(@ceil(c));
 
       // Ensure coordinates are within bounds for interpolation
-      const R1 = @max(0, @min(ROWS - 1, r1));
-      const R2 = @max(0, @min(ROWS - 1, r2));
-      const C1 = @max(0, @min(COLS - 1, c1));
-      const C2 = @max(0, @min(COLS - 1, c2));
+      const R1 = std.math.clamp(r1, 0, ROWS - 1);
+      const R2 = std.math.clamp(r2, 0, ROWS - 1);
+      const C1 = std.math.clamp(c1, 0, COLS - 1);
+      const C2 = std.math.clamp(c2, 0, COLS - 1);
 
 
       const p11 = @as(f32, image[R1][C1]);

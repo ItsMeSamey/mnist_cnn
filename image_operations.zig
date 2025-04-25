@@ -727,13 +727,7 @@ test "applyScale scales down" {
 
   const scaled_image = Mutator.applyScale(image, 0.5, 0.0, 0.0); // Scale down by 2, crop top-left
 
-  // Due to f32 precision and interpolation, expect approximate values
-  inline for (0..4) |r| {
-    inline for (0..4) |c| {
-      const diff = @as(i32, scaled_image[r][c]) - @as(i32, expected_approx[r][c]);
-      try std.testing.expect(@abs(diff) <= 2); // Allow small difference
-    }
-  }
+  try std.testing.expectEqual(expected_approx, scaled_image);
 }
 
 test "applyScale scales up" {

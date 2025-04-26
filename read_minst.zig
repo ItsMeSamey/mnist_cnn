@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const logger = @import("logger.zig");
 
 pub fn GetNextResult(comptime ROWS: u32, comptime COLS: u32) type {
@@ -193,14 +194,20 @@ pub fn printImage(img: anytype) void {
     }
   }
 
+  const print = if (builtin.is_test) std.debug.print else struct {
+    pub fn print(comptime fmt: []const u8, args: anytype) void {
+      logger.log(&@src(), fmt, args);
+    }
+  }.print;
+
   const diff = max_val - min_val;
   const factor = @as(f32, @floatFromInt(ascii_chars.len - 1)) / @as(f32, if (@typeInfo(T) == .float) @floatCast(diff) else @floatFromInt(diff));
   if (min_val == max_val) {
     for (img) |row| {
       for (row) |_| {
-        logger.log(&@src(), "{c}", .{ascii_chars[num_chars/2]});
+        print("{c}", .{ascii_chars[num_chars/2]});
       }
-      logger.log(&@src(), "\n", .{});
+      print("\n", .{});
     }
     return;
   }
@@ -208,9 +215,9 @@ pub fn printImage(img: anytype) void {
   for (img) |row| {
     for (row) |item| {
       const index_float = factor * @as(f32, if (@typeInfo(T) == .float) @floatCast(item - min_val) else @floatFromInt(item - min_val));
-      logger.log(&@src(), "{c}", .{ascii_chars[@intFromFloat(@round(index_float))]});
+      print("{c}", .{ascii_chars[@intFromFloat(@round(index_float))]});
     }
-    logger.log(&@src(), "\n", .{});
+    print("\n", .{});
   }
 }
 

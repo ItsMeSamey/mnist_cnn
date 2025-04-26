@@ -57,21 +57,21 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
         },
         .Rotate => {
-          self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi / 2, rng.float(f32)/2 + 1/2, rng.float(f32)/2 + 1/2));
+          self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi/2.0, rng.float(f32)/2.0 + 1.0/4.0, rng.float(f32)/2.0 + 1.0/4.0));
         },
         .Sharpen => {
           switch (rng.int(u1)) {
             0 => { // Sharpen v1
               self.automaticallyApplyConvolution(rng, image, [3][3]f32{
                 .{ 0, -1,  0},
-                .{-1,  4, -1},
+                .{-1,  5, -1},
                 .{ 0, -1,  0},
               });
             },
             1 => { // Sharpen v2
               self.automaticallyApplyConvolution(rng, image, [3][3]f32{
                 .{-1, -1, -1},
-                .{-1,  4, -1},
+                .{-1,  9, -1},
                 .{-1, -1, -1},
               });
             },
@@ -80,6 +80,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .Distort => {
           var strength = rng.float(f32) - 0.5;
           if (@abs(strength) < 0.01) strength = std.math.sign(strength) * 0.01;
+          if (strength > 0) strength *= 2.0;
           self.setImage(applyBarrelPincushionDistort(image, strength));
         },
         .Filter => {
@@ -92,8 +93,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         },
         .Noise => {
           self.setImage(switch (rng.int(u1)) {
-            0 => addNoiseGaussian(rng, image, rng.float(f32) * 256/4),
-            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 1.0/4.0),
+            0 => addNoiseGaussian(rng, image, rng.float(f32) * 64),
+            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 0.35),
           });
         },
         .Blur => {
@@ -206,23 +207,22 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
     // A helper function to rotate an image around a specified pivot.
     // Areas outside the rotated image within the output frame will be filled with black.
-    fn applyRotate(image: [ROWS][COLS]u8, angle_radians: f32, pivot_x: f32, pivot_y: f32) [ROWS][COLS]u8 {
+    fn applyRotate(image: [ROWS][COLS]u8, angle_radians: f32, pivot_x_percent: f32, pivot_y_percent: f32) [ROWS][COLS]u8 {
+      const pivot_x = @as(f32, COLS - 1) * pivot_x_percent;
+      const pivot_y = @as(f32, ROWS - 1) * pivot_y_percent;
       @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      const cos_a = std.math.cos(angle_radians);
-      const sin_a = std.math.sin(angle_radians);
+      const cos_a = @cos(angle_radians);
+      const sin_a = @sin(angle_radians);
 
       inline for (0..ROWS) |r_out| {
         inline for (0..COLS) |c_out| {
           const r_out_translated = @as(f32, r_out) - pivot_y;
           const c_out_translated = @as(f32, c_out) - pivot_x;
 
-          const r_in_translated = r_out_translated * cos_a + c_out_translated * sin_a;
-          const c_in_translated = -r_out_translated * sin_a + c_out_translated * cos_a;
-
-          const r_in = r_in_translated + pivot_y;
-          const c_in = c_in_translated + pivot_x;
+          const r_in = r_out_translated * cos_a - c_out_translated * sin_a + pivot_y;
+          const c_in = r_out_translated * sin_a + c_out_translated * cos_a + pivot_x;
 
           if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
             output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
@@ -306,7 +306,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       // Then interpolate vertically
       const interpolated_value = (1.0 - dr) * interpolated_top + dr * interpolated_bottom;
 
-      return @intFromFloat(std.math.clamp(interpolated_value, 0.0, 255.0));
+      return @intFromFloat(@round(std.math.clamp(interpolated_value, 0.0, 255.0)));
     }
 
     // A helper function to adjust the brightness of an image.
@@ -716,7 +716,7 @@ test "interpolateBilinear handles fractional coordinates" {
   // Top row: 10*(1-0.75) + 20*0.75 = 10*0.25 + 20*0.75 = 2.5 + 15 = 17.5
   // Bottom row: 30*(1-0.75) + 40*0.75 = 30*0.25 + 40*0.75 = 7.5 + 30 = 37.5
   // Final: 17.5*(1-0.25) + 37.5*0.25 = 17.5*0.75 + 37.5*0.25 = 13.125 + 9.375 = 22.5
-  try std.testing.expectEqual(@as(u8, 22), Mutator.interpolateBilinear(image, 0.25, 0.75)); // Should clamp/round to 22 or 23
+  try std.testing.expectEqual(@as(u8, 23), Mutator.interpolateBilinear(image, 0.25, 0.75)); // Should round 23
 }
 
 test "interpolateBilinear handles boundary clamping" {
@@ -820,15 +820,9 @@ test "applyRotate rotates by 90 degrees around center" {
     .{9,  6,  3},
   }; // 90 degrees clockwise rotation
 
-  const rotated_image = Mutator.applyRotate(image, -std.math.pi / 2.0, 1.0, 1.0); // Rotate 90 deg clockwise around (1,1)
+  const rotated_image = Mutator.applyRotate(image, std.math.pi / 2.0, 0.5, 0.5); // Rotate 90 deg clockwise around (1,1)
 
-  // Due to interpolation and f32 precision, values might not be exact
-  inline for (0..3) |r| {
-    inline for (0..3) |c| {
-      const diff = @as(i32, rotated_image[r][c]) - @as(i32, expected_approx[r][c]);
-      try std.testing.expect(@abs(diff) <= 2); // Allow small difference
-    }
-  }
+  try std.testing.expectEqual(expected_approx, rotated_image);
 }
 
 test "applyBarrelPincushionDistort with strength 0" {
@@ -1243,5 +1237,119 @@ test "MutationTypes enum values are correct" {
 test "MutationsArrayLen is correct" {
   const Mutator = GetImageMutator(1, 1);
   try std.testing.expectEqual(@as(usize, 9), Mutator.MutationsArrayLen);
+}
+
+test "Image Mutation" {
+  const read_minst = @import("read_minst.zig");
+  const printImage = read_minst.printImage;
+  const MNIST = read_minst.GetMinstIterator(28, 28);
+  const MNISTMutator = GetImageMutator(28, 28);
+
+  const allocator = std.testing.allocator;
+  var prng = std.Random.DefaultPrng.init(0);
+  const rng = prng.random();
+  var mnist_test = try MNIST.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
+  defer mnist_test.free(allocator);
+  const image = mnist_test.next().?.image.*;
+
+  std.debug.print("Original Image\n", .{});
+  printImage(image);
+
+  std.debug.print("TranslateX +7\n", .{});
+  _ = (MNISTMutator.applyTranslateX(image, 7, .positive));
+
+  std.debug.print("TranslateX -7\n", .{});
+  _ = (MNISTMutator.applyTranslateX(image, 7, .negative));
+
+  std.debug.print("TranslateY +7\n", .{});
+  _ = (MNISTMutator.applyTranslateY(image, 7, .positive));
+
+  std.debug.print("TranslateY -7\n", .{});
+  _ = (MNISTMutator.applyTranslateY(image, 7, .negative));
+
+  std.debug.print("Scale 2 (center)\n", .{});
+  _ = (MNISTMutator.applyScale(image, 2, 0.5, 0.5));
+
+  std.debug.print("Scale 0.5 (top-left)\n", .{});
+  _ = (MNISTMutator.applyScale(image, 0.5, 0, 0));
+
+  std.debug.print("Scale 0.5 (bottom-right)\n", .{});
+  _ = (MNISTMutator.applyScale(image, 0.5, 1, 1));
+
+  std.debug.print("Scale 0.5 (center)\n", .{});
+  _ = (MNISTMutator.applyScale(image, 0.5, 0.5, 0.5));
+
+  // Note: This looks squisshed because of the printing function, rotation seems to be working correctly
+  std.debug.print("Rotate +pi/2 (center)\n", .{});
+  _ = (MNISTMutator.applyRotate(image, std.math.pi/2.0, 0.5, 0.5));
+
+  std.debug.print("Rotate -pi/2 (center)\n", .{});
+  _ = (MNISTMutator.applyRotate(image, -std.math.pi/2.0, 0.5, 0.5));
+
+  std.debug.print("Sharpen v1\n", .{});
+  _ = (MNISTMutator.applyConvolution(image, [3][3]f32{
+    .{ 0, -1,  0},
+    .{-1,  5, -1},
+    .{ 0, -1,  0},
+  }, .repeat));
+
+  std.debug.print("Sharpen v2\n", .{});
+  _ = (MNISTMutator.applyConvolution(image, [3][3]f32{
+    .{-1, -1, -1},
+    .{-1,  9, -1},
+    .{-1, -1, -1},
+  }, .repeat));
+
+  std.debug.print("Distort (barrel)\n", .{});
+  printImage(MNISTMutator.applyBarrelPincushionDistort(image, 1));
+
+  std.debug.print("Distort (pincushion)\n", .{});
+  printImage(MNISTMutator.applyBarrelPincushionDistort(image, -0.5));
+
+  std.debug.print("Filter (brightness +20)\n", .{});
+  _ = (MNISTMutator.adjustBrightness(image, 20, .positive));
+
+  std.debug.print("Filter (contrast 0.5)\n", .{});
+  _ = (MNISTMutator.adjustContrast(image, 128, 0.5));
+
+  std.debug.print("Filter (contrast 2)\n", .{});
+  _ = (MNISTMutator.adjustContrast(image, 128, 2));
+
+  std.debug.print("Filter (gamma 2.0)\n", .{});
+  _ = (MNISTMutator.adjustGamma(image, 2.0));
+
+  std.debug.print("Noise (gaussian 64)\n", .{});
+  _ = (MNISTMutator.addNoiseGaussian(rng, image, 64));
+
+  std.debug.print("Noise (salt-and-pepper 0.25)\n", .{});
+  _ = (MNISTMutator.addNoiseSaltAndPepper(rng, image, 0.25));
+
+  std.debug.print("Blur (gaussian)\n", .{});
+  _ = (MNISTMutator.applyRowConvolution(
+    MNISTMutator.applyColumnConvolution(image, [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0}, .repeat),
+    [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0},
+    .repeat,
+  ));
+
+  std.debug.print("Blur (box)\n", .{});
+  _ = (MNISTMutator.applyRowConvolution(
+    MNISTMutator.applyColumnConvolution(image, [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0}, .repeat),
+    [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0},
+    .repeat,
+  ));
+
+  std.debug.print("Blur (motion-x)\n", .{});
+  _ = (MNISTMutator.applyRowConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, .repeat));
+
+  std.debug.print("Blur (motion-y)\n", .{});
+  _ = (MNISTMutator.applyColumnConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, .repeat));
+
+  std.debug.print("Blur (lens)\n", .{});
+  _ = (MNISTMutator.applyConvolution(image, [4][4]f32{
+    .{0,        1.0/12.0, 1.0/12.0,        0},
+    .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
+    .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
+    .{0,        1.0/12.0, 1.0/12.0,        0}
+  }, .repeat));
 }
 

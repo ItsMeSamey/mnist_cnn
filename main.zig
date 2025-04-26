@@ -10,44 +10,74 @@ const Activation = @import("functions_activate.zig");
 pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.getLRFnWrapped(Layer.mergeAny(.{
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
     Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getConvolver(4, 4, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+      Layer.getFlattener(),
+      Layer.getDense(7*7, Activation.getPReLU(0.125)),
+      Layer.getDense(10, Activation.getPReLU(0.125)),
     }),
   }), struct {
     pub fn f(F: type, L: type) type {
@@ -59,10 +89,10 @@ pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
     }
   }.f),
 
-  Layer.getDense(14*14, Activation.getPReLU(0.125)),
-  Layer.getDense(14*14, Activation.getPReLU(0.125)),
-  Layer.getDense(7*7, Activation.getPReLU(0.125)),
-  Layer.getDense(7*7, Activation.getPReLU(0.125)),
+  Layer.getDense(100, Activation.getPReLU(0.125)),
+  Layer.getDense(100, Activation.getPReLU(0.125)),
+  Layer.getDense(50, Activation.getPReLU(0.125)),
+  Layer.getDense(50, Activation.getPReLU(0.125)),
   Layer.getDense(10, Activation.NormalizeSquared),
 });
 
@@ -100,13 +130,14 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   var mnist_iterator = try MNISTIterator.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
   defer mnist_iterator.free(allocator);
 
-  inline for (0..8) |i| {
+  inline for (0..8) |_i| {
+    const i = 7-_i;
     const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1)));
     const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
     const equalized = MNIST.getEqualizerWrapped(mutator);
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(_i))),
     }, true);
   }
 

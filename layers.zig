@@ -35,8 +35,8 @@ pub fn getConvolver(
 
   return struct {
     pub fn getLayer(F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
-      const out_width = (width - filter_x) / stride_x + 1;
-      const out_height = (height - filter_y) / stride_y + 1;
+      const out_width = width / stride_x;
+      const out_height = height / stride_y;
 
       const Activate = function_getter(out_height * out_width, F);
 
@@ -83,10 +83,10 @@ pub fn getConvolver(
               var sum: F = self.bias;
               inline for (0..filter_y) |filter_y_offset| {
                 inline for (0..filter_x) |filter_x_offset| {
-                  const in_y = out_y * stride_y + filter_y_offset;
-                  const in_x = out_x * stride_x + filter_x_offset;
-                  if (in_y < height and in_x < width) {
-                    sum += input[in_y][in_x] * self.filter[filter_y_offset][filter_x_offset];
+                  const in_y_offset = out_y * stride_y + filter_y_offset;
+                  const in_x_offset = out_x * stride_x + filter_x_offset;
+                  if (in_y_offset >= filter_y/2 and in_x_offset >= filter_x/2 and in_y_offset - filter_y/2 < height and in_x_offset - filter_x/2 < width) {
+                    sum += input[in_y_offset - filter_y/2][in_x_offset - filter_x/2] * self.filter[filter_y_offset][filter_x_offset];
                   }
                 }
               }
@@ -132,18 +132,19 @@ pub fn getConvolver(
 
           for (0..out_height) |out_y| {
             for (0..out_width) |out_x| {
-              const in_y_offset = out_y * stride_y;
-              const in_x_offset = out_x * stride_x;
               inline for (0..filter_y) |filter_y_offset| {
                 inline for (0..filter_x) |filter_x_offset| {
-                  const in_y = in_y_offset + filter_y_offset;
-                  const in_x = in_x_offset + filter_x_offset;
-                  if (in_y < height and in_x < width) {
+                  const in_y_offset = out_y * stride_y + filter_y_offset;
+                  const in_x_offset = out_x * stride_x + filter_x_offset;
+                  if (in_y_offset >= filter_y/2 and in_x_offset >= filter_x/2 and in_y_offset - filter_y/2 < height and in_x_offset - filter_x/2 < width) {
+                    const in_y = in_y_offset - filter_y/2;
+                    const in_x = in_x_offset - filter_x/2;
+
                     // Gradient with respect to the filter
                     gradient.filter[filter_y_offset][filter_x_offset] += dbuf[out_y][out_x] * cache_in[in_y][in_x];
 
                     // Gradient with respect to the input (d_prev)
-                    if (calc_prev) {
+                    if (comptime calc_prev) {
                       d_prev[in_y][in_x] += dbuf[out_y][out_x] * self.filter[filter_y_offset][filter_x_offset];
                     }
                   }

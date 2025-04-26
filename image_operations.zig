@@ -135,8 +135,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       var output_image: [ROWS][COLS]u8 = undefined;
       switch (direction) {
         inline .positive, .negative => |comptime_direction| {
-          inline for (0..ROWS) |r_out| {
-            inline for (0..COLS) |c_out| {
+          for (0..ROWS) |r_out| {
+            for (0..COLS) |c_out| {
               if ((comptime_direction == .positive and c_out < delta_y) or (comptime_direction == .negative and c_out >= COLS - delta_y)) {
                 output_image[r_out][c_out] = 0; // Black
               } else {
@@ -156,8 +156,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       var output_image: [ROWS][COLS]u8 = undefined;
       switch (direction) {
         inline .positive, .negative => |comptime_direction| {
-          inline for (0..ROWS) |r_out| {
-            inline for (0..COLS) |c_out| {
+          for (0..ROWS) |r_out| {
+            for (0..COLS) |c_out| {
               if ((comptime_direction == .positive and r_out < delta_x) or (comptime_direction == .negative and r_out >= ROWS - delta_x)) {
                 output_image[r_out][c_out] = 0; // Black
               } else {
@@ -188,10 +188,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r_out| {
-        inline for (0..COLS) |c_out| {
-          const r_scaled = @as(f32, r_out) + crop_top_scaled;
-          const c_scaled = @as(f32, c_out) + crop_left_scaled;
+      for (0..ROWS) |r_out| {
+        for (0..COLS) |c_out| {
+          const r_scaled = @as(f32, @floatFromInt(r_out)) + crop_top_scaled;
+          const c_scaled = @as(f32, @floatFromInt(c_out)) + crop_left_scaled;
           const r_in = r_scaled / scale_factor;
           const c_in = c_scaled / scale_factor;
 
@@ -216,10 +216,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       const cos_a = @cos(angle_radians);
       const sin_a = @sin(angle_radians);
 
-      inline for (0..ROWS) |r_out| {
-        inline for (0..COLS) |c_out| {
-          const r_out_translated = @as(f32, r_out) - pivot_y;
-          const c_out_translated = @as(f32, c_out) - pivot_x;
+      for (0..ROWS) |r_out| {
+        for (0..COLS) |c_out| {
+          const r_out_translated = @as(f32, @floatFromInt(r_out)) - pivot_y;
+          const c_out_translated = @as(f32, @floatFromInt(c_out)) - pivot_x;
 
           const r_in = r_out_translated * cos_a - c_out_translated * sin_a + pivot_y;
           const c_in = r_out_translated * sin_a + c_out_translated * cos_a + pivot_x;
@@ -248,10 +248,10 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       const center_y = @as(f32, ROWS) / 2;
       const max_radius = std.math.sqrt(center_x * center_x + center_y * center_y);
 
-      inline for (0..ROWS) |r_out| {
-        inline for (0..COLS) |c_out| {
-          const x_out = @as(f32, c_out) - center_x;
-          const y_out = @as(f32, r_out) - center_y;
+      for (0..ROWS) |r_out| {
+        for (0..COLS) |c_out| {
+          const x_out = @as(f32, @floatFromInt(c_out)) - center_x;
+          const y_out = @as(f32, @floatFromInt(r_out)) - center_y;
           const dist = std.math.sqrt(x_out * x_out + y_out * y_out);
           const distortion_factor = strength * std.math.pow(f32, dist / max_radius, 2.0);
 
@@ -315,8 +315,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       @setEvalBranchQuota(1000_000);
       var retval: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           retval[r][c] = switch (direction) {
             .positive => image[r][c] +| delta,
             .negative => image[r][c] -| delta,
@@ -333,8 +333,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       @setEvalBranchQuota(1000_000);
       var retval: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           const adjusted_pixel = (@as(f32, @floatFromInt(image[r][c])) - pivot) * factor + pivot;
           retval[r][c] = @intFromFloat(std.math.clamp(adjusted_pixel, 0, 255));
         }
@@ -357,8 +357,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       var retval: [ROWS][COLS]u8 = undefined;
 
       // Iterate through each pixel of the image and apply the gamma correction
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           retval[r][c] = gamma_lookup_table[image[r][c]];
         }
       }
@@ -372,8 +372,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           const noised_value = @as(f32, @floatFromInt(image[r][c])) + rng.floatNorm(f32) * std_dev;
           output_image[r][c] = @intFromFloat(std.math.clamp(noised_value, 0, 255));
         }
@@ -387,8 +387,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       @setEvalBranchQuota(1000_000);
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           if (rng.float(f32) < probability) {
             if (rng.boolean()) {
               output_image[r][c] = 0;
@@ -416,8 +416,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           var sum: f32 = 0.0;
           inline for (0..kernel_rows) |kr| {
             inline for (0..kernel_cols) |kc| {
@@ -462,8 +462,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           var sum: f32 = 0.0;
           inline for (0..kernel_len) |kc| {
             if (c + kc < col_offset or c + kc >= COLS + col_offset) {
@@ -497,8 +497,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       var output_image: [ROWS][COLS]u8 = undefined;
 
-      inline for (0..ROWS) |r| {
-        inline for (0..COLS) |c| {
+      for (0..ROWS) |r| {
+        for (0..COLS) |c| {
           var sum: f32 = 0.0;
           inline for (0..kernel_len) |kr| {
             if (r + kr < row_offset or r + kr >= ROWS + row_offset) {
@@ -564,8 +564,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][COLS]u8 {
   @setEvalBranchQuota(1000_000);
   var image: [ROWS][COLS]u8 = undefined;
-  inline for (0..ROWS) |r| {
-    inline for (0..COLS) |c| {
+  for (0..ROWS) |r| {
+    for (0..COLS) |c| {
       image[r][c] = value;
     }
   }
@@ -576,9 +576,9 @@ fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][C
 fn create_gradient_image(comptime ROWS: u32, comptime COLS: u32) [ROWS][COLS]u8 {
   @setEvalBranchQuota(1000_000);
   var image: [ROWS][COLS]u8 = undefined;
-  inline for (0..ROWS) |r| {
-    inline for (0..COLS) |c| {
-      image[r][c] = @intFromFloat((@as(f32, r) / @as(f32, ROWS - 1) * 255.0 + @as(f32, c) / @as(f32, COLS - 1) * 255.0) / 2.0);
+  for (0..ROWS) |r| {
+    for (0..COLS) |c| {
+      image[r][c] = @intFromFloat((@as(f32, @floatFromInt(r)) / @as(f32, ROWS - 1) * 255.0 + @as(f32, @floatFromInt(c)) / @as(f32, COLS - 1) * 255.0) / 2.0);
     }
   }
   return image;

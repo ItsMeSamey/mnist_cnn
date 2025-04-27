@@ -5,9 +5,18 @@ pub const LayerType = fn (F: type, in_training: bool, width: comptime_int, heigh
 pub const LayerOutputType = struct {
   width: comptime_int,
   height: comptime_int,
-  // layer type must have the following functions
+
+  // layer type must have the following declaration
+  //
+  // Gradient
+  //   constant of type type, that holds the gradient representation if there is one, or may be void or any other 0 sized type
+  //
   // pub fn reset(self: *@This(), rng: std.Random) void
+  //   this function randomly initializes the weights and biases of the layer using the given rng
+  //
   // pub fn forward(self: *@This(), input: *[height][width]F, output: *[out_height][out_width]F)
+  //   this function takes in the input and writes output to the result (next layers's input)
+  //
   // pub fn backward(
   //   self: *@This(),
   //   cache_in: *const [height][width]F,
@@ -17,7 +26,19 @@ pub const LayerOutputType = struct {
   //   gradient: *Gradient,
   //   comptime calc_prev: bool,
   // ) void
+  //   this function takes cached input, cached output, and the derivative w.r.t the next layer
+  //   sets the gradients for this layer (MUST add to gradients, not overwrite them)
+  //   if calc_prev is true, it will calculate the derivative w.r.t the previous layer and write it to d_prev
+  //   if calc_prev is false, MUST not write to or dereference d_prev at all (ub)
+  //
   // pub fn applyGradient(self: *@This(), gradient: *const Gradient, learning_rate: F) void
+  //   this function applies the gradient to the weights and biases of the layer
+  //
+  // ---
+  // alternatively, the layer may be a reshaper layer, in which case the following declaration is required
+  //
+  // pub fn forward(_: *[height][width]F) *[out_height][out_width]F { unreachable; }
+  //   the function signature is use for recognition of special layer only, this function is NEVER called
   layer:  type
 };
 
@@ -306,8 +327,7 @@ test getMaxPooling {
 pub fn getReshaper(out_height: comptime_int, out_width: comptime_int) LayerType {
   @setEvalBranchQuota(1000_000);
   return struct {
-    pub fn getLayer(F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
-      _ = in_training;
+    pub fn getLayer(F: type, _: bool, height: comptime_int, width: comptime_int) LayerOutputType {
       if (comptime height*width != out_height*out_width) {
         @compileError(std.fmt.comptimePrint("Cant reshape to {d}x{d} from {d}x{d}", .{ out_height, out_width, height, width }));
       }
@@ -316,9 +336,7 @@ pub fn getReshaper(out_height: comptime_int, out_width: comptime_int) LayerType 
         .width = out_width,
         .height = out_height,
         .layer = struct {
-          pub fn forward(input: *[height][width]F) *[out_height][out_width]F {
-            return @ptrCast(input);
-          }
+          pub fn forward(_: *[height][width]F) *[out_height][out_width]F { unreachable; }
         },
       };
     }
@@ -334,6 +352,15 @@ pub fn getFlattener() LayerType {
       return getReshaper(1, width * height)(F, in_training, height, width);
     }
   }.getLayer;
+}
+
+pub fn getBypasser() LayerType {
+  @setEvalBranchQuota(1000_000);
+  return struct {
+    fn getLayer (F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
+      return getReshaper(height, width)(F, in_training, height, width);
+    }
+  };
 }
 
 test getFlattener {

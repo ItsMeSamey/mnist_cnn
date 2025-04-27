@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 
 const debug = false;
 const allowed = .{
@@ -70,5 +71,63 @@ pub fn lognoflush(comptime src: *const std.builtin.SourceLocation, comptime form
 pub fn flushlog(comptime src: *const std.builtin.SourceLocation) void {
   if (!isAllowed(src)) return;
   buffered.flush() catch {};
+}
+
+pub fn printImage(img: anytype) void {
+  const ascii_chars = [_]u8{
+    ' ', '.', ',', '\'', ':', '`', 't', '-', '_', '!', 'i', 'l', '|', ';',
+    'f', 'j', 'r', 'c', 's', '(', ')', '{', '}', '[', ']', '<', '>', '/', '\\', '1',
+    '+', '=', '~', '*', 'n', 'u', 'v', 'x', 'y', 'z', '2', '3', '4', '5', '6', '7',
+    'a', 'e', 'o', 'w', 'k', 'h', 'p', 'q', 'd', 'b', '9', '0',
+    'A', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
+    'P', 'R', 'Q', 'D', 'B',
+    'H', 'K', 'L',
+    '#',
+    '@', '%', '&', '$'
+  };
+  const num_chars = ascii_chars.len;
+  if (img.len == 0 or img[0].len == 0) return;
+
+  comptime var T = @TypeOf(img);
+  if (comptime @typeInfo(T) == .pointer) T = std.meta.Child(T);
+  T = std.meta.Child(std.meta.Child(T));
+  var min_val: T = img[0][0];
+  var max_val: T = img[0][0];
+
+  for (img) |row| {
+    for (row) |item| {
+      if (item < min_val) {
+        min_val = item;
+      } else if (item > max_val) {
+        max_val = item;
+      }
+    }
+  }
+
+  const print = if (builtin.is_test) std.debug.print else struct {
+    pub fn print(comptime fmt: []const u8, args: anytype) void {
+      log(&@src(), fmt, args);
+    }
+  }.print;
+
+  const diff = max_val - min_val;
+  const factor = @as(f32, @floatFromInt(ascii_chars.len - 1)) / @as(f32, if (@typeInfo(T) == .float) @floatCast(diff) else @floatFromInt(diff));
+  if (min_val == max_val) {
+    for (img) |row| {
+      for (row) |_| {
+        print("{c}", .{ascii_chars[num_chars/2]});
+      }
+      print("\n", .{});
+    }
+    return;
+  }
+
+  for (img) |row| {
+    for (row) |item| {
+      const index_float = factor * @as(f32, if (@typeInfo(T) == .float) @floatCast(item - min_val) else @floatFromInt(item - min_val));
+      print("{c}", .{ascii_chars[@intFromFloat(@round(index_float))]});
+    }
+    print("\n", .{});
+  }
 }
 

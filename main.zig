@@ -1,84 +1,32 @@
 const std = @import("std");
-const CNN = @import("cnn.zig").CNN;
-const meta = @import("meta.zig");
-const Layer = @import("layers.zig");
-const logger = @import("logger.zig");
+const CNN = @import("nn/cnn.zig").CNN;
+const meta = @import("nn/meta.zig");
+const Layer = @import("nn/layers.zig");
+const Logger = @import("nn/logger.zig");
+const Loss = @import("nn/functions_loss.zig");
+const Activation = @import("nn/functions_activate.zig");
 const MNIST = @import("read_minst.zig");
-const Loss = @import("functions_loss.zig");
-const Activation = @import("functions_activate.zig");
+
+const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
+  Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
+  Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+  Layer.getFlattener(),
+  Layer.getDense(7*7, Activation.getPReLU(0.125)),
+  Layer.getDense(10, Activation.getPReLU(0.125)),
+});
 
 pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.getLRFnWrapped(Layer.mergeAny(.{
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
-    Layer.mergeArray([_]Layer.LayerType{
-      Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-      Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
-      Layer.getFlattener(),
-      Layer.getDense(7*7, Activation.getPReLU(0.125)),
-      Layer.getDense(10, Activation.getPReLU(0.125)),
-    }),
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
   }), struct {
     pub fn f(F: type, L: type) type {
       return struct {
@@ -102,30 +50,30 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   var trainer: cnn.Trainer = undefined;
 
   if (try cnn.Tester.exists()) {
-    try logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (t)est > ", .{});
-    try logger.buffered.flush();
+    try Logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (t)est > ", .{});
+    try Logger.buffered.flush();
 
     const stdin = std.io.getStdIn().reader();
     const answer = try stdin.readByte();
     if (answer != 'r' and answer != 'c') {
       if (answer != 't') {
-        try logger.writer.print("Invalid answer, exiting...\n", .{});
-        try logger.buffered.flush();
+        try Logger.writer.print("Invalid answer, exiting...\n", .{});
+        try Logger.buffered.flush();
         return std.posix.exit(1);
       }
       return try cnn.Tester.load();
-    }
-    if (answer == 'c') {
-      try logger.writer.print("Continuing training...\n", .{});
-      try logger.buffered.flush();
+    } else if (answer == 'c') {
+      try Logger.writer.print("Continuing training...\n", .{});
+      try Logger.buffered.flush();
       const tester = try cnn.Tester.load();
       trainer = tester.toTrainer();
+    } else {
+      trainer.reset(rng.random());
     }
   }
-  logger.writer.print("Training Started ...\n", .{}) catch {};
-  logger.buffered.flush() catch {};
+  Logger.writer.print("Training Started ...\n", .{}) catch {};
+  Logger.buffered.flush() catch {};
 
-  trainer.reset(rng.random());
 
   var mnist_iterator = try MNISTIterator.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
   defer mnist_iterator.free(allocator);
@@ -138,7 +86,16 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
       .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(_i))),
-    }, true);
+    }, false);
+  }
+
+  inline for (0..8) |i| {
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1)));
+    const equalized = MNIST.getEqualizerWrapped(random);
+    trainer.train(equalized, .{
+      .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
+      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+    }, false);
   }
 
   const tester = trainer.toTester();
@@ -154,19 +111,19 @@ pub fn main() !void {
     .sub_path = std.fmt.comptimePrint("model_{x}.json", .{cnn.cnn_hash}),
     .data = meta.printLayout(cnn.Tester, .{}),
   });
-  try logger.writer.print("Hash: {x}\n", .{cnn.cnn_hash});
+  try Logger.writer.print("Hash: {x}\n", .{cnn.cnn_hash});
 
   const allocator = gpa.allocator();
   const tester = try getTester(allocator);
 
-  logger.writer.print("Testing...\n", .{}) catch {};
-  logger.buffered.flush() catch {};
+  Logger.writer.print("Testing...\n", .{}) catch {};
+  Logger.buffered.flush() catch {};
 
   var mnist_test_iterator = try MNISTIterator.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
   defer mnist_test_iterator.free(allocator);
 
   const accuracy = tester.@"test"(mnist_test_iterator, false);
-  logger.writer.print(">>Final Accuracy: {d:.3}%\n", .{accuracy*100}) catch {};
-  logger.buffered.flush() catch {};
+  Logger.writer.print(">>Final Accuracy: {d:.3}%\n", .{accuracy*100}) catch {};
+  Logger.buffered.flush() catch {};
 }
 

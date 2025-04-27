@@ -1,6 +1,6 @@
 const std = @import("std");
 const builtin = @import("builtin");
-const logger = @import("logger.zig");
+const Logger = @import("nn/logger.zig");
 
 pub fn GetNextResult(comptime ROWS: u32, comptime COLS: u32) type {
   return struct {
@@ -163,65 +163,10 @@ pub fn GetMinstIterator(comptime ROWS: u32, comptime COLS: u32) type {
   };
 }
 
-pub fn printImage(img: anytype) void {
-  const ascii_chars = [_]u8{
-    ' ', '.', ',', '\'', ':', '`', 't', '-', '_', '!', 'i', 'l', '|', ';',
-    'f', 'j', 'r', 'c', 's', '(', ')', '{', '}', '[', ']', '<', '>', '/', '\\', '1',
-    '+', '=', '~', '*', 'n', 'u', 'v', 'x', 'y', 'z', '2', '3', '4', '5', '6', '7',
-    'a', 'e', 'o', 'w', 'k', 'h', 'p', 'q', 'd', 'b', '9', '0',
-    'A', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-    'P', 'R', 'Q', 'D', 'B',
-    'H', 'K', 'L',
-    '#',
-    '@', '%', '&', '$'
-  };
-  const num_chars = ascii_chars.len;
-  if (img.len == 0 or img[0].len == 0) return;
-
-  comptime var T = @TypeOf(img);
-  if (comptime @typeInfo(T) == .pointer) T = std.meta.Child(T);
-  T = std.meta.Child(std.meta.Child(T));
-  var min_val: T = img[0][0];
-  var max_val: T = img[0][0];
-
-  for (img) |row| {
-    for (row) |item| {
-      if (item < min_val) {
-        min_val = item;
-      } else if (item > max_val) {
-        max_val = item;
-      }
-    }
-  }
-
-  const print = if (builtin.is_test) std.debug.print else struct {
-    pub fn print(comptime fmt: []const u8, args: anytype) void {
-      logger.log(&@src(), fmt, args);
-    }
-  }.print;
-
-  const diff = max_val - min_val;
-  const factor = @as(f32, @floatFromInt(ascii_chars.len - 1)) / @as(f32, if (@typeInfo(T) == .float) @floatCast(diff) else @floatFromInt(diff));
-  if (min_val == max_val) {
-    for (img) |row| {
-      for (row) |_| {
-        print("{c}", .{ascii_chars[num_chars/2]});
-      }
-      print("\n", .{});
-    }
-    return;
-  }
-
-  for (img) |row| {
-    for (row) |item| {
-      const index_float = factor * @as(f32, if (@typeInfo(T) == .float) @floatCast(item - min_val) else @floatFromInt(item - min_val));
-      print("{c}", .{ascii_chars[@intFromFloat(@round(index_float))]});
-    }
-    print("\n", .{});
-  }
-}
 
 test "GetMinstIterator" {
+  const printImage = Logger.printImage;
+
   const allocator = std.testing.allocator;
   const MNIST = GetMinstIterator(28, 28);
   var mnist_train = try MNIST.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);

@@ -1,6 +1,6 @@
 const std = @import("std");
 const meta = @import("meta.zig");
-const logger = @import("logger.zig");
+const Logger = @import("logger.zig");
 const Layers = @import("layers.zig");
 
 pub fn CNN(
@@ -42,15 +42,15 @@ pub fn CNN(
 
       // Sets the value in cache
       pub inline fn forward(self: *@This(), input: *[height][width]F, output: *[1][OutputWidth]F) void {
-        @import("read_minst.zig").printImage(input);
+        Logger.printImage(input);
         self.layer.forward(@ptrCast(input), @ptrCast(output));
       }
 
       pub fn backward(self: *@This(), input: *[height][width]F, output: *[1][OutputWidth]F, target: u8, gradient: *Gradient) void {
         var d_buf: [OutputWidth]F = undefined;
         LossFn.backward(&output[0], target, &d_buf);
-        logger.log(&@src(), "predictions: {d}\n", .{&output[0]});
-        logger.log(&@src(), "--- dLoss ({d}) ---\n\t{any}\n", .{target, &d_buf});
+        Logger.log(&@src(), "predictions: {d}\n", .{&output[0]});
+        Logger.log(&@src(), "--- dLoss ({d}) ---\n\t{any}\n", .{target, &d_buf});
 
         self.layer.backward(@ptrCast(input), @ptrCast(output), undefined, @ptrCast(&d_buf), gradient, false);
       }
@@ -93,14 +93,14 @@ pub fn CNN(
             const loss = LossFn.forward(&output_buf[0], next.label);
             gross_loss += loss;
             if (verbose) {
-              logger.writer.print("{d:4}-{d:2} Loss({d} -> {d}) = {d:.3}\n", .{step, n, next.label, getMaximalIndex(output_buf[0]), loss*100, }) catch {};
-              // logger.log(&@src(), "Gradients {any}\n", .{gradients});
+              Logger.writer.print("{d:4}-{d:2} Loss({d} -> {d}) = {d:.3}\n", .{step, n, next.label, getMaximalIndex(output_buf[0]), loss*100, }) catch {};
+              // Logger.log(&@src(), "Gradients {any}\n", .{gradients});
             }
           }
 
           self.layer.applyGradient(&gradients, options.learning_rate / @as(F, @floatFromInt(options.batch_size)));
 
-          logger.buffered.flush() catch {};
+          Logger.buffered.flush() catch {};
           if (!iterator.hasNext()) break;
         }
       }
@@ -120,7 +120,7 @@ pub fn CNN(
       }
 
       pub fn @"test"(self: *const @This(), iterator_ro: anytype, comptime verbose: bool) F {
-        defer logger.buffered.flush() catch {};
+        defer Logger.buffered.flush() catch {};
         var retval: usize = 0;
         var n: usize = 0;
         var iterator = iterator_ro;
@@ -140,7 +140,7 @@ pub fn CNN(
           if (guess == next.label) retval += 1;
 
           if (verbose) {
-            logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
+            Logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
           }
         }
 

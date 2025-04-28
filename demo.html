@@ -1,0 +1,237 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MNIST Digit Recognizer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
+  <script src="https://unpkg.com/paper@0.12.15/dist/paper-full.min.js"></script>
+  <style>
+    body { font-family: 'Inter', sans-serif; }
+    input[type="range"]::-webkit-slider-thumb, input[type="range"]::-moz-range-thumb { background: #3b82f6; }
+    input[type="checkbox"] { accent-color: #3b82f6; }
+  </style>
+</head>
+<body class="bg-gray-900 flex items-center justify-center min-h-screen p-4">
+  <div class="flex flex-col items-center gap-4 w-full max-w-md">
+    <h1 class="text-3xl font-bold text-white mb-4">Digit Recognizer</h1>
+
+    <div class="flex flex-col sm:flex-row gap-4 w-full justify-center">
+      <div class="flex flex-col items-center flex-1">
+        <h2 class="text-xl font-semibold text-white mb-2">Draw Here</h2>
+        <div class="relative w-70 h-70 rounded-lg shadow-lg">
+          <canvas id="previewCanvas" width="28" height="28" class="rounded shadow-md bg-white pointer-events-none absolute" style="image-rendering: pixelated; width: 280px; height: 280px;"></canvas>
+          <canvas id="drawingCanvas" width="280" height="280" class="rounded shadow-md cursor-crosshair bg-white" style="width: 280px; height: 280px;"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="flex gap-4 w-full justify-center mt-4">
+      <button id="clearButton" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold rounded-md py-2 px-4 border border-gray-600 flex-1 flex items-center justify-center">
+        <i class="fas fa-trash mr-2"></i> Clear
+      </button>
+      <button id="predictButton" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-md py-2 px-4 flex-1 flex items-center justify-center">
+        <i class="fas fa-magnifying-glass mr-2"></i> Predict
+      </button>
+    </div>
+
+    <div class="flex flex-col gap-3 w-full text-white mt-4">
+      <div class="flex justify-between items-center">
+        <label for="smoothingRange">Smoothing:</label>
+        <input id="smoothingRange" type="range" min="0" max="20" value="10" step="0.1" class="w-32">
+      </div>
+      <div class="flex justify-between items-center">
+        <label for="strokeWidthRange">Base Stroke Width:</label>
+        <input id="strokeWidthRange" type="range" min="1" max="50" value="20" step="0.1" class="w-32">
+      </div>
+      <div class="flex justify-between items-center">
+        <label for="blurRange">Blur:</label>
+        <input id="blurRange" type="range" min="0" max="2" value="0" step="0.01" class="w-32">
+      </div>
+      <div class="flex justify-between items-center">
+        <label for="contrastRange">Contrast:</label>
+        <input id="contrastRange" type="range" min="0" max="100" value="100" class="w-32">
+      </div>
+    </div>
+
+    <span id="predictionDisplay" class="text-2xl font-bold text-green-400 mt-4"></span>
+  </div>
+
+  <script>
+    paper.setup('drawingCanvas');
+    const tool = new paper.Tool();
+    const previewCtx = previewCanvas.getContext('2d');
+    previewCtx.fillStyle = 'white';
+
+    let lastPath = null;
+    let strokeWidth = 20;
+    let smoothing = 10;
+    let blurAmount = 0;
+    let contrastAmount = 100;
+
+    let inflight = false;
+    async function lazyPredict() {
+      if (inflight) return;
+      inflight = true;
+      try {
+        await handlePredict();
+      } catch (err) {
+        console.error(err);
+      }
+      inflight = false;
+    }
+    function updatePreview() {
+      previewCtx.fillRect(0, 0, 28, 28);
+
+      // If we dont create a new canvas, the filter will not work properly
+      // eg. the blur filter's slider will start to show staircase effect (as if it has 3 steps for eg)
+      // I dont know the reason for this bug but one solution is to create a new canvas
+      const tempCanvas = document.createElement('canvas');
+      tempCanvas.width = drawingCanvas.width;
+      tempCanvas.height = drawingCanvas.height;
+      const tempCtx = tempCanvas.getContext('2d');
+      tempCtx.drawImage(drawingCanvas, 0, 0);
+      previewCtx.drawImage(tempCanvas, 0, 0, tempCanvas.width, tempCanvas.height, 0, 0, 28, 28);
+
+      lazyPredict();
+    }
+
+    function updateFilter() {
+      let filters = '';
+      if (blurAmount > 0) filters += `blur(${blurAmount}px) `;
+      if (contrastAmount !== 100) filters += `contrast(${contrastAmount}%) `;
+      previewCtx.filter = filters.trim();
+      updatePreview();
+    }
+
+    strokeWidthRange.addEventListener('input', (e) => {
+      strokeWidth = parseInt(e.target.value);
+      if (lastPath) {
+        lastPath.strokeWidth = strokeWidth;
+        paper.view.draw();
+      }
+      updatePreview();
+    });
+
+    smoothingRange.addEventListener('input', (e) => {
+      smoothing = parseFloat(e.target.value);
+      updatePreview();
+    });
+    blurRange.addEventListener('input', (e) => {
+      blurAmount = parseFloat(e.target.value);
+      updateFilter();
+    });
+    contrastRange.addEventListener('input', (e) => {
+      contrastAmount = parseFloat(e.target.value);
+      updateFilter();
+    });
+
+    tool.onMouseDown = function(event) {
+      path = new paper.Path({
+        segments: [event.point],
+        strokeColor: 'black',
+        strokeWidth: strokeWidth,
+        strokeCap: 'round',
+        strokeJoin: 'round'
+      });
+      lastPath = path;
+    };
+
+    tool.onMouseDrag = function(event) {
+      if (path) path.add(event.point);
+      updatePreview();
+    };
+
+    tool.onMouseUp = function(event) {
+      if (path && smoothing > 0) path.simplify(smoothing);
+      updatePreview();
+    };
+
+    function getGrayscaleImageData() {
+      updatePreview();
+
+      const imageData = previewCtx.getImageData(0, 0, 28, 28);
+      const pixels = imageData.data;
+      const grayscaleImage = new Uint8Array(28 * 28);
+
+      for (let i = 0; i < pixels.length; i += 4) {
+        const r = pixels[i];
+        const g = pixels[i + 1];
+        const b = pixels[i + 2];
+        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+        grayscaleImage[i / 4] = 255 - gray;
+      }
+
+      return grayscaleImage;
+    }
+
+    function printImageToConsole(imageData) {
+      return;
+      const asciiChars = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+      const numChars = asciiChars.length;
+      const width = 28;
+      const height = 28;
+
+      if (imageData.length !== width * height) {
+        console.error("Image data size is not 28x28.");
+        return;
+      }
+
+      let output = '';
+      for (let y = 0; y < height; y++) {
+        let rowString = '';
+        for (let x = 0; x < width; x++) {
+          const pixelValue = imageData[y * width + x];
+          const normalizedValue = pixelValue / 255;
+          const charIndex = Math.min(Math.floor(normalizedValue * numChars), numChars - 1);
+          rowString += asciiChars[charIndex];
+        }
+        output += rowString + '\n';
+      }
+      console.log(`--- Image Data (ASCII) ---\n${output}\n--------------------------`);
+    }
+
+    async function handlePredict() {
+      if (paper.project.activeLayer.children.length === 0) {
+        return;
+      }
+
+      const grayscaleImageData = getGrayscaleImageData();
+      printImageToConsole(grayscaleImageData);
+
+      try {
+        const res = await fetch('http://localhost:5000/predict', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream'
+          },
+          body: grayscaleImageData,
+        });
+
+        if (!res.ok) {
+          const errorData = await res.json().catch(() => ({ message: 'Unknown server error' }));
+          throw new Error(`Prediction failed: Status ${res.status}. ${errorData.message || res.statusText}`);
+        }
+
+        const data = await res.json();
+        predictionDisplay.textContent = `Predicted ${data.prediction} with confidence ${(data.percentages[data.prediction]*100).toFixed(2)}`;
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    predictButton.addEventListener('click', handlePredict);
+
+    clearButton.addEventListener('click', () => {
+      paper.project.activeLayer.removeChildren();
+      paper.view.draw();
+      lastPath = null;
+      updatePreview();
+    });
+
+    updatePreview();
+  </script>
+</body>
+</html>

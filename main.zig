@@ -7,40 +7,44 @@ const Loss = @import("nn/functions_loss.zig");
 const Activation = @import("nn/functions_activate.zig");
 const MNIST = @import("read_minst.zig");
 
-const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
+const ConvoLayerL1 = Layer.mergeArray([_]Layer.LayerType{
   Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
   Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
   Layer.getFlattener(),
+  Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(7*7, Activation.getPReLU(0.125)),
-  Layer.getDense(10, Activation.getPReLU(0.125)),
+  Layer.getDense(14, Activation.getPReLU(0.125)),
+});
+
+const ConvoLayerL2 = Layer.mergeArray([_]Layer.LayerType{
+  Layer.mergeAny(.{
+    ConvoLayerL1,
+    ConvoLayerL1,
+    ConvoLayerL1,
+    ConvoLayerL1,
+  }),
+  Layer.getDense(14*4, Activation.getPReLU(0.125)),
+  Layer.getDense(16, Activation.getPReLU(0.125)),
 });
 
 pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.getLRFnWrapped(Layer.mergeAny(.{
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
+    ConvoLayerL2,
+    ConvoLayerL2,
+    ConvoLayerL2,
+    ConvoLayerL2,
   }), struct {
     pub fn f(F: type, L: type) type {
       return struct {
         pub fn mutate(_: *@This(), learning_rate: F) F {
           return learning_rate / @as(F, @floatFromInt(L.Layers.len));
         }
-      };
+    };
     }
   }.f),
 
-  Layer.getDense(100, Activation.getPReLU(0.125)),
-  Layer.getDense(100, Activation.getPReLU(0.125)),
-  Layer.getDense(50, Activation.getPReLU(0.125)),
-  Layer.getDense(50, Activation.getPReLU(0.125)),
+  Layer.getDense(16*4, Activation.getPReLU(0.125)),
+  Layer.getDense(40, Activation.getPReLU(0.125)),
   Layer.getDense(10, Activation.NormalizeSquared),
 });
 
@@ -64,7 +68,6 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
       return try cnn.Tester.load();
     } else if (answer == 'c') {
       try Logger.writer.print("Continuing training...\n", .{});
-      try Logger.buffered.flush();
       const tester = try cnn.Tester.load();
       trainer = tester.toTrainer();
     } else {
@@ -76,9 +79,17 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   Logger.writer.print("Training Started ...\n", .{}) catch {};
   Logger.buffered.flush() catch {};
 
-
   var mnist_iterator = try MNISTIterator.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
   defer mnist_iterator.free(allocator);
+
+  const verbose = true;
+  inline for (0..8) |i| {
+    const equalized = MNIST.getEqualizerWrapped(mnist_iterator);
+    trainer.train(equalized, .{
+      .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
+      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+    }, verbose);
+  }
 
   inline for (0..8) |_i| {
     const i = 7-_i;
@@ -88,7 +99,7 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
       .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(_i))),
-    }, false);
+    }, verbose);
   }
 
   inline for (0..8) |i| {
@@ -97,7 +108,7 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
       .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
-    }, false);
+    }, verbose);
   }
 
   const tester = trainer.toTester();

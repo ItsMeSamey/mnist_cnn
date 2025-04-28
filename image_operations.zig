@@ -19,16 +19,23 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     const MutationsArrayLen = std.meta.fields(MutationTypes).len;
     const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
 
-    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random) void {
+    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random, comptime all_mutations: bool) void {
       @setEvalBranchQuota(1000_000);
-      const random_bits = rng.int(MutationsIntType);
       var array: [MutationsArrayLen]?MutationTypes = undefined;
 
-      inline for (0..MutationsArrayLen) |i| {
-        if (random_bits & (1 << i) == 1 << i) {
+      if (all_mutations) {
+        inline for (0..MutationsArrayLen) |i| {
           array[i] = @enumFromInt(1 << i);
-        } else {
-          array[i] = null;
+        }
+      } else {
+        const random_bits = rng.int(MutationsIntType);
+
+        inline for (0..MutationsArrayLen) |i| {
+          if (random_bits & (1 << i) == 1 << i) {
+            array[i] = @enumFromInt(1 << i);
+          } else {
+            array[i] = null;
+          }
         }
       }
 

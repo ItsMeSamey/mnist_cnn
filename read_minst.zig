@@ -183,6 +183,7 @@ const GetImageMutator = @import("image_operations.zig").GetImageMutator;
 pub const MutatorWrapperOptions = struct {
   mutation_chance: f32 = 0.5,
   keep_original: bool = true,
+  always_all: bool = true,
 };
 pub fn GetMutatorWrapper(Iterator: type, options: MutatorWrapperOptions) type {
   if (options.mutation_chance == 0) return Iterator;
@@ -212,7 +213,7 @@ pub fn GetMutatorWrapper(Iterator: type, options: MutatorWrapperOptions) type {
       const result = self.iterator.next() orelse return null;
       if (options.mutation_chance >= 1 or if (options.mutation_chance == 0.5) self.getRng().boolean() else self.getRng().float(f32) < options.mutation_chance) {
         self.last_label = result.label;
-        self.mutator.randomlyMutate(result.image.*, self.getRng());
+        self.mutator.randomlyMutate(result.image.*, self.getRng(), options.always_all);
         if (!options.keep_original and self.mutator.image_count != 0) {
           self.mutator.image_count -= 1;
           return .{

@@ -123,7 +123,7 @@ pub fn main() !void {
   defer mnist_test_iterator.free(allocator);
 
   const accuracy = tester.@"test"(mnist_test_iterator, false);
-  Logger.writer.print(">>Final Accuracy: {d:.3}%\n", .{accuracy*100}) catch {};
+  Logger.writer.print(">>Final Accuracy: {d:.2}%\n", .{accuracy*100}) catch {};
   Logger.buffered.flush() catch {};
 }
 

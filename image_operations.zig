@@ -4,16 +4,18 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
   return struct {
     images: [16][ROWS][COLS]u8 = undefined,
     image_count: u8 = 0,
-    pub const MutationTypes = enum(u9) {
-      TranslateX = 1 << 0, // Left / Right
-      TranslateY = 1 << 1, // Up / Down
-      Scale = 1 << 2, // Zoom / Shrink
-      Rotate = 1 << 3, // Clockwise / Counter-Clockwise
-      Sharpen = 1 << 4, // Sharpen (2 variants)
-      Distort = 1 << 5, // Barrel / Pincushion
-      Filter = 1 << 6, // Brightness / Contrast
-      Noise = 1 << 7, // Add / Remove Noise
-      Blur = 1 << 8, // Gaussian Blur / Box Blur / Motion Blur / Lens Blur
+    pub const MutationTypes = enum(u8) {
+      TranslateX = 0, // Left / Right
+      TranslateY = 1, // Up / Down
+      Scale = 2, // Zoom / Shrink
+      Rotate = 3, // Clockwise / Counter-Clockwise
+      Sharpen = 4, // Sharpen (2 variants)
+      Distort = 5, // Barrel / Pincushion
+      Filter = 6, // Brightness / Contrast
+      Noise = 7, // Add / Remove Noise
+      Blur = 8, // Gaussian Blur / Box Blur / Motion Blur / Lens Blur
+      BigSharpen = 9, // Sharpen (2 variants) but with a larger kernel
+      BigBlur = 10, // Gaussian Blur / Box Blur but with a larger kernel
     };
 
     const MutationsArrayLen = std.meta.fields(MutationTypes).len;
@@ -129,6 +131,56 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
                 .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
                 .{0,        1.0/12.0, 1.0/12.0,        0}
               });
+            },
+          }
+        },
+        .BigSharpen => {
+          switch (rng.int(u2)) {
+            0 => { // Sharpen v1
+              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{ 0,  0, -1,  0,  0},
+                .{ 0,  0, -1,  0,  0},
+                .{-1, -1,  9, -1, -1},
+                .{ 0,  0, -1,  0,  0},
+                .{ 0,  0, -1,  0,  0},
+              });
+            },
+            1 => { // Sharpen v2
+              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{-1, -1, -1, -1, -1},
+                .{-1, -1, -1, -1, -1},
+                .{-1, -1, 25, -1, -1},
+                .{-1, -1, -1, -1, -1},
+                .{-1, -1, -1, -1, -1},
+              }, true);
+            },
+            2 => { // Sharpen v3
+              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{ 0,  0, -1,  0,  0},
+                .{ 0, -1, -1, -1,  0},
+                .{-1, -1,  9, -1, -1},
+                .{ 0, -1, -1, -1,  0},
+                .{ 0,  0, -1,  0,  0},
+              });
+            },
+            3 => { // Sharpen v4
+              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+                .{ 0, -1, -1, -1,  0},
+                .{-1, -1, -1, -1, -1},
+                .{-1, -1, 21, -1, -1},
+                .{-1, -1, -1, -1, -1},
+                .{ 0, -1, -1, -1,  0},
+              });
+            },
+          }
+        },
+        .BigBlur => {
+          switch (rng.int(u1)) {
+            0 => { // Gaussian Blur 5*5
+              self.applySapetableConvolution(rng, image, [5]f32{1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0}, [5]f32{1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0});
+            },
+            1 => { // Box Blur 5*5
+              self.applySapetableConvolution(rng, image, [5]f32{1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0}, [5]f32{1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0});
             },
           }
         },

@@ -16,6 +16,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
       Blur = 8, // Gaussian Blur / Box Blur / Motion Blur / Lens Blur
       BigSharpen = 9, // Sharpen (2 variants) but with a larger kernel
       BigBlur = 10, // Gaussian Blur / Box Blur but with a larger kernel
+      ScaleXY = 11, // Zoom / Shrink with separate X and Y scale factors
     };
 
     const MutationsArrayLen = std.meta.fields(MutationTypes).len;
@@ -63,7 +64,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           self.setImage(applyTranslateY(image, rng.intRangeAtMost(u32, 0, ROWS/4), if (rng.boolean()) .positive else .negative));
         },
         .Scale => {
-          self.setImage(applyScale(image, rng.float(f32) + 0.5, rng.float(f32), rng.float(f32)));
+          self.setImage(applyScale(image, rng.float(f32) * 0.6 - 0.4, rng.float(f32), rng.float(f32)));
         },
         .Rotate => {
           self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi/2.0, rng.float(f32)/2.0 + 1.0/4.0, rng.float(f32)/2.0 + 1.0/4.0));
@@ -184,6 +185,9 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
             },
           }
         },
+        .ScaleXY => {
+          self.setImage(applyScaleXY(image, rng.float(f32) * 0.6 - 0.35, rng.float(f32) * 0.6 - 0.35, rng.float(f32), rng.float(f32)));
+        },
       }
     }
 
@@ -232,12 +236,18 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     // A helper function to scale (resize) an image.
     // This is a geometric transformation that requires resampling.
     fn applyScale(image: [ROWS][COLS]u8, scale_factor: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
+      return applyScaleXY(image, scale_factor, scale_factor, position_x, position_y);
+    }
+
+    // A helper function to scale (resize) an image with separate X and Y scale factors.
+    // This is a geometric transformation that requires resampling.
+    fn applyScaleXY(image: [ROWS][COLS]u8, scale_factor_x: f32, scale_factor_y: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
       @setEvalBranchQuota(1000_000);
       std.debug.assert(0 <= position_x and position_x <= 1);
       std.debug.assert(0 <= position_y and position_y <= 1);
 
-      const scaled_rows = @as(f32, ROWS) * scale_factor;
-      const scaled_cols = @as(f32, COLS) * scale_factor;
+      const scaled_rows = @as(f32, ROWS) * scale_factor_y;
+      const scaled_cols = @as(f32, COLS) * scale_factor_x;
 
       const max_crop_top = scaled_rows - @as(f32, ROWS);
       const max_crop_left = scaled_cols - @as(f32, COLS);
@@ -251,8 +261,9 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         for (0..COLS) |c_out| {
           const r_scaled = @as(f32, @floatFromInt(r_out)) + crop_top_scaled;
           const c_scaled = @as(f32, @floatFromInt(c_out)) + crop_left_scaled;
-          const r_in = r_scaled / scale_factor;
-          const c_in = c_scaled / scale_factor;
+
+          const r_in = r_scaled / scale_factor_y;
+          const c_in = c_scaled / scale_factor_x;
 
           if (r_in >= 0 and r_in < @as(f32, ROWS) and c_in >= 0 and c_in < @as(f32, COLS)) {
             output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);

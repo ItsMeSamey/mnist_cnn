@@ -70,6 +70,8 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
     } else {
       trainer.reset(rng.random());
     }
+  } else {
+    trainer.reset(rng.random());
   }
   Logger.writer.print("Training Started ...\n", .{}) catch {};
   Logger.buffered.flush() catch {};

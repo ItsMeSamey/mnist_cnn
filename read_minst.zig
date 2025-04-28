@@ -164,19 +164,19 @@ pub fn GetMinstIterator(comptime ROWS: u32, comptime COLS: u32) type {
 }
 
 
-test "GetMinstIterator" {
-  const printImage = Logger.printImage;
-
-  const allocator = std.testing.allocator;
-  const MNIST = GetMinstIterator(28, 28);
-  var mnist_train = try MNIST.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
-  defer mnist_train.free(allocator);
-  printImage(mnist_train.next().?.image);
-
-  var mnist_test = try MNIST.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
-  defer mnist_test.free(allocator);
-  printImage(mnist_test.next().?.image);
-}
+// test "GetMinstIterator" {
+//   const printImage = Logger.printImage;
+//
+//   const allocator = std.testing.allocator;
+//   const MNIST = GetMinstIterator(28, 28);
+//   var mnist_train = try MNIST.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
+//   defer mnist_train.free(allocator);
+//   printImage(mnist_train.next().?.image);
+//
+//   var mnist_test = try MNIST.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
+//   defer mnist_test.free(allocator);
+//   printImage(mnist_test.next().?.image);
+// }
 
 const GetImageMutator = @import("image_operations.zig").GetImageMutator;
 

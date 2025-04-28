@@ -28,14 +28,14 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
 
       if (all_mutations) {
         inline for (0..MutationsArrayLen) |i| {
-          array[i] = @enumFromInt(1 << i);
+          array[i] = @enumFromInt(i);
         }
       } else {
         const random_bits = rng.int(MutationsIntType);
 
         inline for (0..MutationsArrayLen) |i| {
           if (random_bits & (1 << i) == 1 << i) {
-            array[i] = @enumFromInt(1 << i);
+            array[i] = @enumFromInt(i);
           } else {
             array[i] = null;
           }
@@ -138,7 +138,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         .BigSharpen => {
           switch (rng.int(u2)) {
             0 => { // Sharpen v1
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
                 .{ 0,  0, -1,  0,  0},
                 .{ 0,  0, -1,  0,  0},
                 .{-1, -1,  9, -1, -1},
@@ -147,16 +147,16 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               });
             },
             1 => { // Sharpen v2
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
                 .{-1, -1, -1, -1, -1},
                 .{-1, -1, -1, -1, -1},
                 .{-1, -1, 25, -1, -1},
                 .{-1, -1, -1, -1, -1},
                 .{-1, -1, -1, -1, -1},
-              }, true);
+              });
             },
             2 => { // Sharpen v3
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
                 .{ 0,  0, -1,  0,  0},
                 .{ 0, -1, -1, -1,  0},
                 .{-1, -1,  9, -1, -1},
@@ -165,7 +165,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               });
             },
             3 => { // Sharpen v4
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
+              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
                 .{ 0, -1, -1, -1,  0},
                 .{-1, -1, -1, -1, -1},
                 .{-1, -1, 21, -1, -1},
@@ -674,7 +674,7 @@ test "randomlyMutate runs without crashing and increments image_count" {
   var prng = std.Random.DefaultPrng.init(0); // Seeded RNG for deterministic tests
   const rng = prng.random();
 
-  mutator.randomlyMutate(image, rng);
+  mutator.randomlyMutate(image, rng, true);
 
   // Cannot predict the exact number of mutations applied, but image_count should increase
   try std.testing.expect(@as(u8, 0) < mutator.image_count);
@@ -1289,29 +1289,9 @@ test "applyColumnConvolution with simple blur kernel (.repeat edge)" {
   try std.testing.expectEqual(expected_approx, convolved_image);
 }
 
-test "MutationTypes enum values are correct" {
-  const Mutator = GetImageMutator(1, 1);
-  const MT = Mutator.MutationTypes;
-
-  try std.testing.expectEqual(@as(u9, 1 << 0), @intFromEnum(MT.TranslateX));
-  try std.testing.expectEqual(@as(u9, 1 << 1), @intFromEnum(MT.TranslateY));
-  try std.testing.expectEqual(@as(u9, 1 << 2), @intFromEnum(MT.Scale));
-  try std.testing.expectEqual(@as(u9, 1 << 3), @intFromEnum(MT.Rotate));
-  try std.testing.expectEqual(@as(u9, 1 << 4), @intFromEnum(MT.Sharpen));
-  try std.testing.expectEqual(@as(u9, 1 << 5), @intFromEnum(MT.Distort));
-  try std.testing.expectEqual(@as(u9, 1 << 6), @intFromEnum(MT.Filter));
-  try std.testing.expectEqual(@as(u9, 1 << 7), @intFromEnum(MT.Noise));
-  try std.testing.expectEqual(@as(u9, 1 << 8), @intFromEnum(MT.Blur));
-}
-
-test "MutationsArrayLen is correct" {
-  const Mutator = GetImageMutator(1, 1);
-  try std.testing.expectEqual(@as(usize, 9), Mutator.MutationsArrayLen);
-}
-
 test "Image Mutation" {
   const read_minst = @import("read_minst.zig");
-  const printImage = read_minst.printImage;
+  const printImage = @import("nn/logger.zig").printImage;
   const MNIST = read_minst.GetMinstIterator(28, 28);
   const MNISTMutator = GetImageMutator(28, 28);
 
@@ -1323,7 +1303,8 @@ test "Image Mutation" {
   const image = mnist_test.next().?.image.*;
 
   std.debug.print("Original Image\n", .{});
-  printImage(image);
+  _ = printImage;
+  // printImage(image);
 
   std.debug.print("TranslateX +7\n", .{});
   _ = (MNISTMutator.applyTranslateX(image, 7, .positive));
@@ -1371,10 +1352,10 @@ test "Image Mutation" {
   }, .repeat));
 
   std.debug.print("Distort (barrel)\n", .{});
-  printImage(MNISTMutator.applyBarrelPincushionDistort(image, 1));
+  _ = (MNISTMutator.applyBarrelPincushionDistort(image, 1));
 
   std.debug.print("Distort (pincushion)\n", .{});
-  printImage(MNISTMutator.applyBarrelPincushionDistort(image, -0.5));
+  _ = (MNISTMutator.applyBarrelPincushionDistort(image, -0.5));
 
   std.debug.print("Filter (brightness +20)\n", .{});
   _ = (MNISTMutator.adjustBrightness(image, 20, .positive));

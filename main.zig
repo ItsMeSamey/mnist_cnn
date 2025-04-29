@@ -18,6 +18,15 @@ const resetter = Reset.getNudger(.{
   .biases_epsilon = 1e-4,
 });
 
+const resetter2 = Reset.getFuncApplier(struct {
+  fn change (typeenum: enum{weight, bias}, r: std.Random, float_val: anytype) @TypeOf(float_val) {
+    _ = typeenum;
+    if (@abs(float_val) >= 0.01) return float_val;
+    const f = r.float(@TypeOf(float_val)) * 100 - 50;
+    return if (@abs(f) < 0.01) 0.1 * std.math.sign(f) else f;
+  }
+});
+
 const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
   Layer.getConvolver(4, 4, 1, 1, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
   Layer.getConvolver(2, 2, 2, 2, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),

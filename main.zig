@@ -8,13 +8,13 @@ const Activation = @import("nn/functions_activate.zig");
 const Reset = @import("nn/functions_reset.zig");
 const MNIST = @import("read_minst.zig");
 
-const resetter = Reset.getUnsettler(.{
-  .min = -1000.0,
-  .max = 1000.0,
+const resetter = Reset.getNudger(.{
+  .min = -1.0,
+  .max = 1.0,
   .epsilon = 1e-4,
 
-  .biases_min = -1000.0,
-  .biases_max = 1000.0,
+  .biases_min = -1.0,
+  .biases_max = 1.0,
   .biases_epsilon = 1e-4,
 });
 

@@ -418,7 +418,7 @@ pub fn getDense(
         };
 
         pub fn reset(self: *@This(), rng: std.Random) void {
-          functions.reset(.convolution, rng, self);
+          functions.reset(.dense, rng, self);
         }
 
         pub fn forward(self: if (in_training) *@This() else *const @This(), input: *[1][width]F, output: *[1][out_width]F) void {

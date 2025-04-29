@@ -7,32 +7,26 @@ const Loss = @import("nn/functions_loss.zig");
 const Activation = @import("nn/functions_activate.zig");
 const MNIST = @import("read_minst.zig");
 
-const ConvoLayerL1 = Layer.mergeArray([_]Layer.LayerType{
+const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
   Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
   Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
   Layer.getFlattener(),
-  Layer.getDense(14*14, Activation.getPReLU(0.125)),
   Layer.getDense(7*7, Activation.getPReLU(0.125)),
-  Layer.getDense(14, Activation.getPReLU(0.125)),
-});
-
-const ConvoLayerL2 = Layer.mergeArray([_]Layer.LayerType{
-  Layer.mergeAny(.{
-    ConvoLayerL1,
-    ConvoLayerL1,
-    ConvoLayerL1,
-    ConvoLayerL1,
-  }),
-  Layer.getDense(14*4, Activation.getPReLU(0.125)),
-  Layer.getDense(16, Activation.getPReLU(0.125)),
+  Layer.getDense(10, Activation.getPReLU(0.125)),
 });
 
 pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
   Layer.getLRFnWrapped(Layer.mergeAny(.{
-    ConvoLayerL2,
-    ConvoLayerL2,
-    ConvoLayerL2,
-    ConvoLayerL2,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
+    ConvoLayer,
   }), struct {
     pub fn f(F: type, L: type) type {
       return struct {
@@ -43,8 +37,10 @@ pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
     }
   }.f),
 
-  Layer.getDense(16*4, Activation.getPReLU(0.125)),
-  Layer.getDense(40, Activation.getPReLU(0.125)),
+  Layer.getDense(100, Activation.getPReLU(0.125)),
+  Layer.getDense(100, Activation.getPReLU(0.125)),
+  Layer.getDense(50, Activation.getPReLU(0.125)),
+  Layer.getDense(50, Activation.getPReLU(0.125)),
   Layer.getDense(10, Activation.NormalizeSquared),
 });
 

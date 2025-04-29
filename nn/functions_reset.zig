@@ -71,7 +71,7 @@ pub fn getFuncApplier(func: anytype) (
         .convolution => {
           for (0..self.filter.len) |i| {
             for (0..self.filter[0].len) |j| {
-              self.filter[i][j] = func(.weights, rng, self.filter[i][j]);
+              self.filter[i][j] = func(.weight, rng, self.filter[i][j]);
             }
           }
           self.bias = func(.bias, rng, self.bias);
@@ -79,7 +79,7 @@ pub fn getFuncApplier(func: anytype) (
         .dense => {
           for (0..self.weights.len) |i| {
             for (0..self.weights[0].len) |j| {
-              self.weights[i][j] = func(.weights, rng, self.weights[i][j]);
+              self.weights[i][j] = func(.weight, rng, self.weights[i][j]);
             }
           }
           for (0..self.biases.len) |i| {

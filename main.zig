@@ -9,23 +9,23 @@ const Reset = @import("nn/functions_reset.zig");
 const MNIST = @import("read_minst.zig");
 
 const resetter = Reset.getNudger(.{
-  .min = -1.0,
-  .max = 1.0,
+  .min = -0.1,
+  .max = 0.1,
   .epsilon = 1e-4,
 
-  .biases_min = -1.0,
-  .biases_max = 1.0,
+  .biases_min = -0.1,
+  .biases_max = 0.1,
   .biases_epsilon = 1e-4,
 });
 
-const resetter2 = Reset.getFuncApplier(struct {
-  fn change (typeenum: enum{weight, bias}, r: std.Random, float_val: anytype) @TypeOf(float_val) {
-    _ = typeenum;
-    if (@abs(float_val) >= 0.01) return float_val;
-    const f = r.float(@TypeOf(float_val)) * 100 - 50;
-    return if (@abs(f) < 0.01) 0.1 * std.math.sign(f) else f;
-  }
-});
+// const resetter = Reset.getFuncApplier(struct {
+//   fn change (typeenum: enum{weight, bias}, r: std.Random, float_val: anytype) @TypeOf(float_val) {
+//     _ = typeenum;
+//     if (@abs(float_val) >= 0.01) return float_val;
+//     const f = r.float(@TypeOf(float_val)) * 100 - 50;
+//     return if (@abs(f) < 0.01) 0.1 * std.math.sign(f) else f;
+//   }
+// }.change);
 
 const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
   Layer.getConvolver(4, 4, 1, 1, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
@@ -51,7 +51,8 @@ pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
     pub fn f(F: type, L: type) type {
       return struct {
         pub fn mutate(_: *@This(), learning_rate: F) F {
-          return learning_rate / @as(F, @floatFromInt(L.Layers.len));
+          _ = L; return learning_rate;
+          // return learning_rate / @as(F, @floatFromInt(L.Layers.len));
         }
     };
     }
@@ -120,7 +121,7 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
     const equalized = MNIST.getEqualizerWrapped(mutator);
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(_i))),
+      .learning_rate = 10 / @exp2(@as(f64, @floatFromInt(_i))),
     }, verbose);
   }
 

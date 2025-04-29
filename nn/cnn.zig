@@ -3,6 +3,8 @@ const meta = @import("meta.zig");
 const Logger = @import("logger.zig");
 const Layers = @import("layers.zig");
 
+const getMaximalIndex = meta.getMaximalIndex;
+
 pub fn CNN(
   F: type,
   height: comptime_int, width: comptime_int,
@@ -22,14 +24,6 @@ pub fn CNN(
     const LossFn = loss_gen(OutputWidth, F);
 
     pub const Gradient = mergedTrainer.layer.Gradient;
-
-    fn getMaximalIndex(elements: anytype) usize {
-      var max_index: usize = 0;
-      inline for (0..elements.len) |i| {
-        if (elements[i] > elements[max_index]) max_index = i;
-      }
-      return max_index;
-    }
 
     pub const Trainer = struct {
       layer: mergedTrainer.layer,
@@ -109,44 +103,6 @@ pub fn CNN(
     pub const Tester = struct {
       layer: mergedTester.layer,
 
-      pub fn toTrainer(self: *const @This()) Trainer {
-        var retval: Trainer = undefined;
-        meta.copyData(&retval, self);
-        return retval;
-      }
-
-      pub fn forward(self: *const @This(), input: *[height][width]F, output: *[1][OutputWidth]F) void {
-        self.layer.forward(@ptrCast(input), @ptrCast(output));
-      }
-
-      pub fn @"test"(self: *const @This(), iterator_ro: anytype, comptime verbose: bool) F {
-        defer Logger.buffered.flush() catch {};
-        var retval: usize = 0;
-        var n: usize = 0;
-        var iterator = iterator_ro;
-        var input_buf: [height][width]F = undefined;
-        var output_buf: [1][OutputWidth]F = undefined;
-
-        while (iterator.next()) |next| {
-          n += 1;
-          inline for (next.image, 0..) |row, i| {
-            inline for (row, 0..) |val, j| {
-              input_buf[i][j] = @as(F, @floatFromInt(val)) / 255.0;
-            }
-          }
-          self.forward(&input_buf, &output_buf);
-
-          const guess = getMaximalIndex(output_buf[0]);
-          if (guess == next.label) retval += 1;
-
-          if (verbose) {
-            Logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
-          }
-        }
-
-        return @as(F, @floatFromInt(retval)) / @as(F, @floatFromInt(n));
-      }
-
       pub fn save(self: *const @This()) !void {
         const bytes = std.mem.asBytes(self);
         const file = try std.fs.cwd().createFileZ(cnn_filename, .{});
@@ -176,6 +132,77 @@ pub fn CNN(
 
         return retval;
       }
+
+      pub fn toTrainer(self: *const @This()) Trainer {
+        var retval: Trainer = undefined;
+        meta.copyData(&retval, self);
+        return retval;
+      }
+
+      pub fn forward(self: *const @This(), input: *[height][width]F, output: *[1][OutputWidth]F) void {
+        self.layer.forward(@ptrCast(input), @ptrCast(output));
+      }
+
+      fn getPrediction(self: *const @This(), input: *const [height][width]u8) u8 {
+        var input_buf: [height][width]F = undefined;
+        inline for (0..height) |i| {
+          inline for (0..width) |j| {
+            input_buf[i][j] = @as(F, @floatFromInt(input[i][j])) / 255.0;
+          }
+        }
+        var output_buf: [1][OutputWidth]F = undefined;
+        self.forward(&input_buf, &output_buf);
+        return @intCast(getMaximalIndex(output_buf[0]));
+      }
+
+      pub fn @"test"(self: *const @This(), iterator_ro: anytype, comptime verbose: bool) F {
+        defer Logger.buffered.flush() catch {};
+        var retval: usize = 0;
+        var n: usize = 0;
+        var iterator = iterator_ro;
+
+        while (iterator.next()) |next| {
+          n += 1;
+          const guess = self.getPrediction(next.image);
+          if (guess == next.label) retval += 1;
+
+          if (verbose) {
+            Logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
+          }
+        }
+
+        return @as(F, @floatFromInt(retval)) / @as(F, @floatFromInt(n));
+      }
+
+      pub fn hybridTest(self: *const @This(), rng: std.Random, iterator_ro: anytype, verbose: bool) F {
+        defer Logger.buffered.flush() catch {};
+        var retval: usize = 0;
+        var n: usize = 0;
+        var iterator = iterator_ro;
+        var mutator: @import("../image_operations.zig").GetImageMutator(28, 28) = undefined;
+
+        while (iterator.next()) |next| {
+          n += 1;
+          var guesses: [OutputWidth]u8 = [_]u8{0} ** OutputWidth;
+          guesses[self.getPrediction(next.image)] += 1;
+
+          mutator.randomlyMutate(next.image.*, rng, true);
+          while (mutator.image_count > 0) {
+            mutator.image_count -= 1;
+            guesses[self.getPrediction(&mutator.images[mutator.image_count])] += 1;
+          }
+
+          const guess = getMaximalIndex(guesses);
+          if (guess == next.label) retval += 1;
+
+          if (verbose) {
+            Logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
+          }
+        }
+
+        return @as(F, @floatFromInt(retval)) / @as(F, @floatFromInt(n));
+      }
+
     };
 
     pub const cnn_hash = meta.typeLayoutHash(mergedTester.layer);

@@ -146,3 +146,11 @@ pub fn typeLayoutHash(T: type) u128 {
 }
 
 
+pub fn getMaximalIndex(elements: anytype) usize {
+  var max_index: usize = 0;
+  inline for (0..elements.len) |i| {
+    if (elements[i] > elements[max_index]) max_index = i;
+  }
+  return max_index;
+}
+

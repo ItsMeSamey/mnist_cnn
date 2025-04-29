@@ -134,5 +134,9 @@ pub fn main() !void {
   const accuracy = tester.@"test"(mnist_test_iterator, false);
   Logger.writer.print(">>Final Accuracy: {d:.2}%\n", .{accuracy*100}) catch {};
   Logger.buffered.flush() catch {};
+
+  const hybrid_accuracy = tester.hybridTest(rng.random(), mnist_test_iterator, false);
+  Logger.writer.print(">>Hybrid Accuracy: {d:.2}%\n", .{hybrid_accuracy*100}) catch {};
+  Logger.buffered.flush() catch {};
 }
 

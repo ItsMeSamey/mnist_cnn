@@ -5,14 +5,25 @@ const Layer = @import("nn/layers.zig");
 const Logger = @import("nn/logger.zig");
 const Loss = @import("nn/functions_loss.zig");
 const Activation = @import("nn/functions_activate.zig");
+const Reset = @import("nn/functions_reset.zig");
 const MNIST = @import("read_minst.zig");
 
+const resetter = Reset.getUnsettler(.{
+  .min = -1000.0,
+  .max = 1000.0,
+  .epsilon = 1e-4,
+
+  .biases_min = -1000.0,
+  .biases_max = 1000.0,
+  .biases_epsilon = 1e-4,
+});
+
 const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
-  Layer.getConvolver(4, 4, 1, 1, Activation.getPReLU(0.125)),
-  Layer.getConvolver(2, 2, 2, 2, Activation.getPReLU(0.125)),
+  Layer.getConvolver(4, 4, 1, 1, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getConvolver(2, 2, 2, 2, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
   Layer.getFlattener(),
-  Layer.getDense(7*7, Activation.getPReLU(0.125)),
-  Layer.getDense(10, Activation.getPReLU(0.125)),
+  Layer.getDense(7*7, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getDense(10, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
 });
 
 pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
@@ -37,11 +48,11 @@ pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
     }
   }.f),
 
-  Layer.getDense(100, Activation.getPReLU(0.125)),
-  Layer.getDense(100, Activation.getPReLU(0.125)),
-  Layer.getDense(50, Activation.getPReLU(0.125)),
-  Layer.getDense(50, Activation.getPReLU(0.125)),
-  Layer.getDense(10, Activation.NormalizeSquared),
+  Layer.getDense(100, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getDense(100, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getDense(50, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getDense(50, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
+  Layer.getDense(10, .{.get_activator = Activation.NormalizeSquared, .reset = resetter}),
 });
 
 const MNISTIterator = MNIST.GetMinstIterator(28, 28);
@@ -50,12 +61,12 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   var trainer: cnn.Trainer = undefined;
 
   if (try cnn.Tester.exists()) {
-    try Logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (t)est > ", .{});
+    try Logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (u)nsettle / (t)est > ", .{});
     try Logger.buffered.flush();
 
     const stdin = std.io.getStdIn().reader();
     const answer = try stdin.readByte();
-    if (answer != 'r' and answer != 'c') {
+    if (answer != 'r' and answer != 'c' and answer != 'u') {
       if (answer != 't') {
         try Logger.writer.print("Invalid answer, exiting...\n", .{});
         try Logger.buffered.flush();
@@ -66,6 +77,11 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
       try Logger.writer.print("Continuing training...\n", .{});
       const tester = try cnn.Tester.load();
       trainer = tester.toTrainer();
+    } else if (answer == 'u') {
+      try Logger.writer.print("Unsettingting...\n", .{});
+      const tester = try cnn.Tester.load();
+      trainer = tester.toTrainer();
+      trainer.reset(rng.random());
     } else {
       trainer.reset(rng.random());
     }
@@ -79,17 +95,18 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   defer mnist_iterator.free(allocator);
 
   const verbose = true;
-  inline for (0..8) |i| {
-    const equalized = MNIST.getEqualizerWrapped(mnist_iterator);
-    trainer.train(equalized, .{
-      .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
-    }, verbose);
-  }
+
+  // inline for (0..8) |i| {
+  //   const equalized = MNIST.getEqualizerWrapped(mnist_iterator);
+  //   trainer.train(equalized, .{
+  //     .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
+  //     .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+  //   }, verbose);
+  // }
 
   inline for (0..8) |_i| {
     const i = 7-_i;
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1)));
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
     const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
     const equalized = MNIST.getEqualizerWrapped(mutator);
     trainer.train(equalized, .{
@@ -99,7 +116,7 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   }
 
   inline for (0..8) |i| {
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2*(i+1)));
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
     const equalized = MNIST.getEqualizerWrapped(random);
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),

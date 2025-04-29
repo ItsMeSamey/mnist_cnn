@@ -1,6 +1,16 @@
 const std = @import("std");
 const logger = @import("logger.zig");
 
+pub const LayerTypeEnum = enum {
+  convolution,
+  dense,
+};
+
+const LayerFunctions = struct {
+  get_activator: fn (LEN: comptime_int, T: type) type,
+  reset: fn(comptime layer_type: LayerTypeEnum, rng: std.Random, self: anytype) void,
+};
+
 pub const LayerType = fn (F: type, in_training: bool, width: comptime_int, height: comptime_int) LayerOutputType;
 pub const LayerOutputType = struct {
   width: comptime_int,
@@ -46,7 +56,7 @@ pub const LayerOutputType = struct {
 pub fn getConvolver(
   filter_x: comptime_int, filter_y: comptime_int,
   stride_x: comptime_int, stride_y: comptime_int,
-  function_getter: fn(LEN: comptime_int, T: type) type
+  functions: LayerFunctions,
 ) LayerType {
   @setEvalBranchQuota(1000_000);
   std.debug.assert(filter_x >= 1);
@@ -59,7 +69,7 @@ pub fn getConvolver(
       const out_width = width / stride_x;
       const out_height = height / stride_y;
 
-      const Activate = function_getter(out_height * out_width, F);
+      const Activate = functions.get_activator(out_height * out_width, F);
 
       const Layer = struct {
         filter: [filter_y][filter_x]F,
@@ -90,12 +100,7 @@ pub fn getConvolver(
         };
 
         pub fn reset(self: *@This(), rng: std.Random) void {
-          self.bias = rng.float(F) - 0.5;
-          for (0..filter_x) |i| {
-            for (0..filter_y) |j| {
-              self.filter[i][j] = rng.float(F)*10 - 5;
-            }
-          }
+          functions.reset(.convolution, rng, self);
         }
 
         pub fn forward(self: *const @This(), input: *[height][width]F, output: *[out_height][out_width]F) void {
@@ -371,13 +376,16 @@ test getFlattener {
 }
 
 
-pub fn getDense(out_width: comptime_int, function_getter: fn(LEN: comptime_int, T: type) type) LayerType {
+pub fn getDense(
+  out_width: comptime_int,
+  functions: LayerFunctions,
+) LayerType {
   @setEvalBranchQuota(1000_000);
 
   return struct {
     pub fn getLayer(F: type, in_training: bool, height: comptime_int, width: comptime_int) LayerOutputType {
       std.debug.assert(height == 1);
-      const Activate = function_getter(out_width, F);
+      const Activate = functions.get_activator(out_width, F);
 
       const Layer = struct {
         weights: [out_width][width]F,
@@ -410,13 +418,7 @@ pub fn getDense(out_width: comptime_int, function_getter: fn(LEN: comptime_int, 
         };
 
         pub fn reset(self: *@This(), rng: std.Random) void {
-          @setEvalBranchQuota(1000_000);
-          for (0..out_width) |i| {
-            self.biases[i] = rng.float(F) - 0.5;
-            for (0..width) |j| {
-              self.weights[i][j] = rng.float(F) - 0.5;
-            }
-          }
+          functions.reset(.convolution, rng, self);
         }
 
         pub fn forward(self: if (in_training) *@This() else *const @This(), input: *[1][width]F, output: *[1][out_width]F) void {

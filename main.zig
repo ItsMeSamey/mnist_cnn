@@ -116,23 +116,24 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
 
   inline for (0..8) |_i| {
     const i = 7-_i;
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
-    const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count));
+    const mutator_prev = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
+    const mutator = MNIST.getMutatorWrapped(mutator_prev, .{.mutation_chance = 1});
     const equalized = MNIST.getEqualizerWrapped(mutator);
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 10 / @exp2(@as(f64, @floatFromInt(_i))),
+      .learning_rate = 0.5,
     }, verbose);
   }
 
-  inline for (0..8) |i| {
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
-    const equalized = MNIST.getEqualizerWrapped(random);
-    trainer.train(equalized, .{
-      .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
-    }, verbose);
-  }
+  // inline for (0..8) |i| {
+  //   const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
+  //   const equalized = MNIST.getEqualizerWrapped(random);
+  //   trainer.train(equalized, .{
+  //     .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
+  //     .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
+  //   }, verbose);
+  // }
 
   const tester = trainer.toTester();
   try tester.save();

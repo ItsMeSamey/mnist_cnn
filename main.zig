@@ -116,7 +116,7 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
 
   inline for (0..8) |_i| {
     const i = 7-_i;
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count));
+    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*3));
     // const mutator_prev = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
     const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1, .always_all = false});
     const equalized = MNIST.getEqualizerWrapped(mutator);

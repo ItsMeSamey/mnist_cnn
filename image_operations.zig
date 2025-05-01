@@ -103,8 +103,8 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
         },
         .Noise => {
           self.setImage(switch (rng.int(u1)) {
-            0 => addNoiseGaussian(rng, image, rng.float(f32) * 64),
-            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 0.35),
+            0 => addNoiseGaussian(rng, image, rng.float(f32) * 128),
+            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 0.50),
           });
         },
         .Blur => {

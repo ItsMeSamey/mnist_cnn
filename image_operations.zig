@@ -64,7 +64,7 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
           self.setImage(applyTranslateY(image, rng.intRangeAtMost(u32, 0, ROWS/4), if (rng.boolean()) .positive else .negative));
         },
         .Scale => {
-          self.setImage(applyScale(image, rng.float(f32) * 0.6 - 0.4, rng.float(f32), rng.float(f32)));
+          self.setImage(applyScale(image, rng.float(f32) * 0.8 - 0.5, rng.float(f32), rng.float(f32)));
         },
         .Rotate => {
           self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi/2.0, rng.float(f32)/2.0 + 1.0/4.0, rng.float(f32)/2.0 + 1.0/4.0));

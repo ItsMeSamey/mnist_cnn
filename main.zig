@@ -117,12 +117,12 @@ pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
   inline for (0..8) |_i| {
     const i = 7-_i;
     const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count));
-    const mutator_prev = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
-    const mutator = MNIST.getMutatorWrapped(mutator_prev, .{.mutation_chance = 1});
+    // const mutator_prev = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
+    const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1, .always_all = false});
     const equalized = MNIST.getEqualizerWrapped(mutator);
     trainer.train(equalized, .{
       .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 0.5,
+      .learning_rate = 1,
     }, verbose);
   }
 

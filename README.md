@@ -2,7 +2,7 @@
 
 This project is a basic implementation of a convolutional neural network from scratch in Zig, final model has accuracy of 99.24% on MNIST test dataset.
 
-There is a [Python port](github.com/ItsMeSamey/cnn_digit_recognition_python) available too with same features but worse performances.
+There is a [Python port](https://github.com/ItsMeSamey/cnn_digit_recognition_python) available too with (almost) same features but worse performances.
 
 ## Usage
 

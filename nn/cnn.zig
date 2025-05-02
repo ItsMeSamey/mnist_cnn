@@ -155,23 +155,25 @@ pub fn CNN(
         return @intCast(getMaximalIndex(output_buf[0]));
       }
 
-      pub fn @"test"(self: *const @This(), iterator_ro: anytype, comptime verbose: bool) F {
+      pub fn @"test"(self: *const @This(), iterator_ro: anytype, comptime verbose: bool) [OutputWidth][OutputWidth]u32 {
         defer Logger.buffered.flush() catch {};
-        var retval: usize = 0;
+        var retval: [OutputWidth][OutputWidth]u32 = undefined;
+        @memset(@as([]u32, @ptrCast(&retval))[0.. OutputWidth * OutputWidth], 0);
+
         var n: usize = 0;
         var iterator = iterator_ro;
 
         while (iterator.next()) |next| {
           n += 1;
           const guess = self.getPrediction(next.image);
-          if (guess == next.label) retval += 1;
+          retval[next.label][guess] += 1;
 
           if (verbose) {
             Logger.writer.print("{d:5} Prediction({d}) = {d}\n", .{n, next.label, guess}) catch {};
           }
         }
 
-        return @as(F, @floatFromInt(retval)) / @as(F, @floatFromInt(n));
+        return retval;
       }
 
       pub fn hybridTest(self: *const @This(), rng: std.Random, iterator_ro: anytype, verbose: bool) F {

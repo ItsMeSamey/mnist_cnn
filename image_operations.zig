@@ -494,7 +494,9 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
               if (r + kr < row_offset or c + kc < col_offset or r + kr >= ROWS + row_offset or c + kc >= COLS + col_offset) {
                 switch (edge_behaviour) {
                   .repeat => {
-                    sum += @as(f32, @floatFromInt(image[if (r + kr < row_offset) 0 else ROWS - 1][if (c + kc < col_offset) 0 else COLS - 1])) * kernel[kr][kc];
+                    const eff_r = if (r + kr < row_offset) 0 else if (r + kr >= ROWS + row_offset) ROWS - 1 else r + kr - row_offset;
+                    const eff_c = if (c + kc < col_offset) 0 else if (c + kc >= COLS + col_offset) COLS - 1 else c + kc - col_offset;
+                    sum += @as(f32, @floatFromInt(image[eff_r][eff_c])) * kernel[kr][kc];
                   },
                   .zero => {
                     // Skip
@@ -620,15 +622,6 @@ pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
     }
   };
 }
-
-// Assuming the GetImageMutator function is in a file named `image_mutator.zig`
-// and the other helper functions (adjustBrightness, adjustContrast, etc.)
-// are also accessible within this file or imported appropriately.
-// For the purpose of these tests, we will assume they are within the scope.
-
-// Define the GetImageMutator function signature for the test file to compile
-// This is a placeholder; the actual function needs to be available.
-// pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type;
 
 // Helper function to create a simple test image
 fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][COLS]u8 {
@@ -1186,9 +1179,9 @@ test "applyConvolution with simple blur kernel (.repeat edge)" {
 
   // Expected values based on the specific repeat logic in the code
   const expected_approx: [3][3]u8 = .{
-    .{36, 33, 47},
-    .{53, 50, 66},
-    .{70, 73, 81},
+    .{23, 30, 36},
+    .{43, 50, 56},
+    .{63, 70, 76},
   };
 
   try std.testing.expectEqual(expected_approx, convolved_image);

@@ -159,12 +159,13 @@ pub fn main() !void {
   var mnist_test_iterator = try MNISTIterator.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
   defer mnist_test_iterator.free(allocator);
 
-  const accuracy = tester.@"test"(mnist_test_iterator, false);
-  Logger.writer.print(">>Final Accuracy: {d:.2}%\n", .{accuracy*100}) catch {};
+  const results = tester.@"test"(mnist_test_iterator, false);
+  Logger.writer.print(">>Final Accuracy results\n", .{}) catch {};
+  Logger.printTestResults(results.len, results, Logger.writer) catch {};
   Logger.buffered.flush() catch {};
 
-  const hybrid_accuracy = tester.hybridTest(rng.random(), mnist_test_iterator, false);
-  Logger.writer.print(">>Hybrid Accuracy: {d:.2}%\n", .{hybrid_accuracy*100}) catch {};
-  Logger.buffered.flush() catch {};
+  // const hybrid_accuracy = tester.hybridTest(rng.random(), mnist_test_iterator, false);
+  // Logger.writer.print(">>Hybrid Accuracy: {d:.2}%\n", .{hybrid_accuracy*100}) catch {};
+  // Logger.buffered.flush() catch {};
 }
 

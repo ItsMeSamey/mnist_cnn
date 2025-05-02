@@ -1,7 +1,8 @@
 # Convolutional Neural Network Project
 
-This project is a basic implementation of a convolutional neural network from scratch in Zig.
-It is a [Python port](github.com/ItsMeSamey/cnn_digit_recognition_python) available too with same features but worse performances.
+This project is a basic implementation of a convolutional neural network from scratch in Zig, final model has accuracy of 99.24% on MNIST test dataset.
+
+There is a [Python port](github.com/ItsMeSamey/cnn_digit_recognition_python) available too with same features but worse performances.
 
 ## Usage
 
@@ -38,7 +39,7 @@ zig run server.zig -OReleaseFast
 - `nn/functions_activate.zig`: Implements various activation functions.
 - `nn/functions_loss.zig`: Implements different loss functions.
 - `nn/functions_reset.zig`: Implements different variants to initialize/modify weights and biases.
-- `nn/logger.zig`: Implements a loging functionality that can be enabled on per file basis. Also includes a function to print test set results.
+- `nn/logger.zig`: Implements a logging functionality that can be enabled on per file basis. Also includes a function to print test set results.
 - `nn/meta.zig`: Contains functionality for saving/loading models, creating hashes/offset json for structs etc. and more!
 
 - `read_mnist.zig`: Handles reading the MNIST dataset files and includes iterator wrappers for training.

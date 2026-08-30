@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mnist-zig-reject"
+version = "0.1.0"
+description = "PyTorch trainer and inference tools for the Zig MNIST/reject classifier"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+dependencies = [
+  "numpy>=1.24",
+  "torch>=2.2",
+]
+
+[project.scripts]
+mnist-zig-train = "train:main"
+mnist-zig-eval = "main:main"
+
+[tool.setuptools]
+py-modules = ["main", "model", "read_mnist", "train"]

@@ -11,11 +11,17 @@ The reject class is synthesized only from the official **60k training split**. I
 
 The official 10k MNIST test split is never opened by `train.py`.
 
-## Requirements
+## Install
+
+The project is packaged with `pyproject.toml`:
 
 ```bash
-python3 -m pip install -r requirements.txt
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install -e .
 ```
+
+This installs `mnist-zig-train` and `mnist-zig-eval`. The Python files can still be executed directly.
 
 Expected dataset layout:
 
@@ -30,7 +36,7 @@ dataset/
 ## 1. Tune on a held-out part of the training split
 
 ```bash
-python3 train.py \
+mnist-zig-train \
   --epochs 24 \
   --validation 5000 \
   --checkpoint tune.pt \
@@ -52,7 +58,7 @@ The trainer prints the best epoch and a final-training hint.
 If tuning chooses epoch `N`:
 
 ```bash
-python3 train.py \
+mnist-zig-train \
   --epochs N \
   --validation 0 \
   --checkpoint final.pt \
@@ -70,7 +76,7 @@ CUDA is selected automatically when available. `--no-amp` disables mixed precisi
 Python:
 
 ```bash
-python3 main.py --model ../zig/mnist_reject_v3.mnz
+mnist-zig-eval --model ../zig/mnist_reject_v3.mnz
 ```
 
 Zig:
@@ -83,10 +89,14 @@ zig build -Doptimize=ReleaseFast
 
 Both runtimes consume the same versioned `.mnz` file. BatchNorm is folded into f32 weights during export, and dropout is removed.
 
-## Live handwriting demo
+## Browser deployment
+
+The sibling Zig project owns the browser runtime. After exporting the final model, build the self-contained WASM artifact there:
 
 ```bash
-python3 server.py --model ../zig/mnist_reject_v3.mnz
+cd ../zig
+zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v3.mnz
+python3 -m http.server 8000 -d zig-out/bin
 ```
 
-Open `demo.html`. The browser crops the ink bounding box, preserves aspect ratio, scales it to a 20x20 region, applies center-of-mass correction, and sends a 28x28 byte image. Sparse early strokes deliberately bypass aggressive normalization so the reject class can say "unknown" while a digit is still being written.
+`cnn.wasm` contains the model itself, so the showcase does not require a Python inference server.

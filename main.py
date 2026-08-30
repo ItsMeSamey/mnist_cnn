@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import time
+from pathlib import Path
 
 import torch
 
@@ -12,6 +13,7 @@ from read_mnist import load_mnist
 def main() -> None:
     parser = argparse.ArgumentParser(description="Evaluate the exported Zig-compatible model on the official MNIST test split")
     parser.add_argument("--model", default=MODEL_FILE)
+    parser.add_argument("--data-dir", type=Path, default=Path("dataset"))
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--threads", type=int, default=1)
     args = parser.parse_args()
@@ -20,7 +22,7 @@ def main() -> None:
 
     torch.set_num_threads(args.threads)
     torch.set_num_interop_threads(1)
-    images_np, labels_np = load_mnist("dataset/t10k-images.idx3-ubyte", "dataset/t10k-labels.idx1-ubyte")
+    images_np, labels_np = load_mnist(args.data_dir / "t10k-images.idx3-ubyte", args.data_dir / "t10k-labels.idx1-ubyte")
     images = torch.from_numpy(images_np.copy()).unsqueeze(1).float().div_(255.0)
     labels = torch.from_numpy(labels_np.astype("int64", copy=False))
     model = load_portable(args.model).eval()

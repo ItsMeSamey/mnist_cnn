@@ -801,7 +801,7 @@ def main() -> None:
     count = export_portable(model, args.output)
     if args.validation:
         print(f"best_validation_epoch={best_epoch} best_validation_score={best_score:.6f}")
-        print(f"final_training_hint=python3 train.py --validation 0 --epochs {best_epoch} --output {args.output}")
+        print(f"final_training_hint=mnist-zig-train --validation 0 --epochs {best_epoch} --output {args.output}")
     print(f"exported={args.output} parameters={count} bytes={args.output.stat().st_size}")
 
 

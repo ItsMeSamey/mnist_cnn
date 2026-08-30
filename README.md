@@ -56,14 +56,14 @@ The Zig implementation mirrors the Python probabilities, ranges, interpolation/p
 
 ## Multi-variation eval / benchmark
 
-Generate multiple independent `augment_digits()` variants and infer each one:
+Generate multiple independent `augment_digits()` variants, average their probability vectors, then make one final prediction:
 
 ```bash
 ./zig-out/bin/cnn predict --input image.raw --variations 100 --seed 7
 ./zig-out/bin/cnn predict --input image.raw --variations 100 --seed 7 --results
 ```
 
-Evaluate MNIST directly, or after generating multiple variations per image:
+Evaluate MNIST directly, or use test-time augmentation where each image gets one prediction from the mean probabilities of its generated variations:
 
 ```bash
 ./zig-out/bin/cnn eval
@@ -71,7 +71,7 @@ Evaluate MNIST directly, or after generating multiple variations per image:
 ./zig-out/bin/cnn eval --variations 4 --seed 7 --results
 ```
 
-`--results` emits individual predictions/probabilities before the aggregate benchmark result.
+`--results` emits each variation's probabilities and the final averaged probabilities. Accuracy is measured once per original image; benchmark output also reports the total inference count.
 
 ## Result
 

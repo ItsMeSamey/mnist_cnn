@@ -38,7 +38,7 @@ fn usage() void {
             "common: --model FILE\n" ++
             "image.raw is exactly 784 grayscale u8 pixels.\n" ++
             "--variations uses the exact training augment_digits() path.\n" ++
-            "--results emits per-variation predictions in addition to aggregate benchmark data.\n",
+            "--results emits each variation plus the final probability-averaged prediction.\n",
         .{},
     );
 }
@@ -149,6 +149,23 @@ fn printEvalResult(writer: *std.Io.Writer, image_index: u64, variation: ?u64, la
     try writer.writeAll("]}\n");
 }
 
+fn printEvalAggregate(writer: *std.Io.Writer, image_index: u64, variations: u32, label: u8, prediction: u8, probabilities: *const [CLASS_COUNT]f32) !void {
+    try writer.print("{{\"image\":{d},\"aggregate\":true,\"variations\":{d},\"label\":{d},\"prediction\":{d},\"probabilities\":[", .{ image_index, variations, label, prediction });
+    for (probabilities, 0..) |p, i| {
+        if (i != 0) try writer.writeByte(',');
+        try writer.print("{d}", .{p});
+    }
+    try writer.writeAll("]}\n");
+}
+
+fn argmax(probabilities: *const [CLASS_COUNT]f32) u8 {
+    var best: usize = 0;
+    for (probabilities[1..], 1..) |p, i| {
+        if (p > probabilities[best]) best = i;
+    }
+    return @intCast(best);
+}
+
 fn runPredict(io: std.Io, allocator: std.mem.Allocator, opts: PredictOptions, writer: *std.Io.Writer) !void {
     const runtime = try allocator.create(FastRuntime);
     defer allocator.destroy(runtime);
@@ -170,13 +187,11 @@ fn runPredict(io: std.Io, allocator: std.mem.Allocator, opts: PredictOptions, wr
     }
 
     const base = augment.fromBytes(&bytes);
-    var votes = [_]u32{0} ** CLASS_COUNT;
     var sums = [_]f64{0} ** CLASS_COUNT;
     const started = std.Io.Clock.awake.now(io).nanoseconds;
     for (0..opts.variations) |v| {
         const transformed = augment.augmentDigits(&base, augment.seedFor(opts.common.seed, 0, v));
         const prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
-        votes[prediction] += 1;
         for (probabilities, 0..) |p, i| sums[i] += p;
         if (opts.results) {
             try writer.print("{{\"variation\":{d},", .{v});
@@ -189,16 +204,16 @@ fn runPredict(io: std.Io, allocator: std.mem.Allocator, opts: PredictOptions, wr
         }
     }
     const elapsed_ns: i96 = std.Io.Clock.awake.now(io).nanoseconds - started;
-    var best: usize = 0;
-    for (votes[1..], 1..) |v, i| {
-        if (v > votes[best]) best = i;
-    }
+    var mean_probabilities: [CLASS_COUNT]f32 = undefined;
+    const inverse_variations = 1.0 / @as(f64, @floatFromInt(opts.variations));
+    for (sums, 0..) |sum, i| mean_probabilities[i] = @floatCast(sum * inverse_variations);
+    const prediction = argmax(&mean_probabilities);
     try writer.print("{{\"variations\":{d},\"prediction\":{d},\"elapsed_ns\":{d},\"ns_per_variation\":{d:.2},\"mean_probabilities\":[", .{
-        opts.variations, best, elapsed_ns, @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(opts.variations)),
+        opts.variations, prediction, elapsed_ns, @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(opts.variations)),
     });
-    for (sums, 0..) |sum, i| {
+    for (mean_probabilities, 0..) |p, i| {
         if (i != 0) try writer.writeByte(',');
-        try writer.print("{d}", .{sum / @as(f64, @floatFromInt(opts.variations))});
+        try writer.print("{d}", .{p});
     }
     try writer.writeAll("]}\n");
 }
@@ -213,6 +228,7 @@ fn runEval(io: std.Io, allocator: std.mem.Allocator, opts: EvalOptions, writer: 
     var correct: u64 = 0;
     var rejected: u64 = 0;
     var evaluated: u64 = 0;
+    var inferences: u64 = 0;
     const started = std.Io.Clock.awake.now(io).nanoseconds;
     var image_index: u64 = 0;
     while (mnist.next()) |item| : (image_index += 1) {
@@ -221,24 +237,41 @@ fn runEval(io: std.Io, allocator: std.mem.Allocator, opts: EvalOptions, writer: 
             correct += @intFromBool(prediction == item.label);
             rejected += @intFromBool(prediction == UNKNOWN_CLASS);
             evaluated += 1;
+            inferences += 1;
             if (opts.results) try printEvalResult(writer, image_index, null, item.label, prediction, &probabilities);
         } else {
             const base = augment.fromBytes(item.image);
+            var sums = [_]f64{0} ** CLASS_COUNT;
             for (0..opts.variations) |v| {
                 const transformed = augment.augmentDigits(&base, augment.seedFor(opts.common.seed, image_index, v));
-                const prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
-                correct += @intFromBool(prediction == item.label);
-                rejected += @intFromBool(prediction == UNKNOWN_CLASS);
-                evaluated += 1;
-                if (opts.results) try printEvalResult(writer, image_index, v, item.label, prediction, &probabilities);
+                const variation_prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
+                for (probabilities, 0..) |p, i| sums[i] += p;
+                inferences += 1;
+                if (opts.results) try printEvalResult(writer, image_index, v, item.label, variation_prediction, &probabilities);
             }
+            var mean_probabilities: [CLASS_COUNT]f32 = undefined;
+            const inverse_variations = 1.0 / @as(f64, @floatFromInt(opts.variations));
+            for (sums, 0..) |sum, i| mean_probabilities[i] = @floatCast(sum * inverse_variations);
+            const prediction = argmax(&mean_probabilities);
+            correct += @intFromBool(prediction == item.label);
+            rejected += @intFromBool(prediction == UNKNOWN_CLASS);
+            evaluated += 1;
+            if (opts.results) try printEvalAggregate(writer, image_index, opts.variations, item.label, prediction, &mean_probabilities);
         }
     }
     const elapsed_ns: i96 = std.Io.Clock.awake.now(io).nanoseconds - started;
-    try writer.print("{{\"images\":{d},\"variations_per_image\":{d},\"evaluated\":{d},\"correct\":{d},\"accuracy\":{d:.6},\"rejected\":{d},\"reject_rate\":{d:.6},\"elapsed_ns\":{d},\"ns_per_eval\":{d:.2}}}\n", .{
-        mnist.count,                                                              opts.variations, evaluated,                                                              correct,
-        @as(f64, @floatFromInt(correct)) / @as(f64, @floatFromInt(evaluated)),    rejected,        @as(f64, @floatFromInt(rejected)) / @as(f64, @floatFromInt(evaluated)), elapsed_ns,
+    try writer.print("{{\"images\":{d},\"variations_per_image\":{d},\"inferences\":{d},\"evaluated\":{d},\"correct\":{d},\"accuracy\":{d:.6},\"rejected\":{d},\"reject_rate\":{d:.6},\"elapsed_ns\":{d},\"ns_per_eval\":{d:.2},\"ns_per_inference\":{d:.2}}}\n", .{
+        mnist.count,
+        opts.variations,
+        inferences,
+        evaluated,
+        correct,
+        @as(f64, @floatFromInt(correct)) / @as(f64, @floatFromInt(evaluated)),
+        rejected,
+        @as(f64, @floatFromInt(rejected)) / @as(f64, @floatFromInt(evaluated)),
+        elapsed_ns,
         @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(evaluated)),
+        @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(inferences)),
     });
 }
 

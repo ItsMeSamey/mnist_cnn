@@ -47,14 +47,25 @@ export fn transform_predict(transform_id: u32, seed_lo: u32, seed_hi: u32) u32 {
     return model.predictFloats(&workspace, &transformed, &probabilities);
 }
 
-/// Generate one `augment_digits()` variation and predict it. Variation is mixed
-/// into the seed exactly as native benchmarking does.
-export fn variation_predict(seed_lo: u32, seed_hi: u32, variation: u32) u32 {
-    if (!ensureModel()) return runtime.UNKNOWN_CLASS;
+/// Generate `count` independent `augment_digits()` variants, average their
+/// probability vectors, store that mean at probabilities_ptr(), and return its argmax.
+export fn variations_predict(count: u32, seed_lo: u32, seed_hi: u32) u32 {
+    if (!ensureModel() or count == 0) return runtime.UNKNOWN_CLASS;
     const base = augment.fromBytes(&image);
     const seed = @as(u64, seed_lo) | (@as(u64, seed_hi) << 32);
-    transformed = augment.augmentDigits(&base, augment.seedFor(seed, 0, variation));
-    return model.predictFloats(&workspace, &transformed, &probabilities);
+    var sums = [_]f64{0} ** runtime.CLASS_COUNT;
+    for (0..count) |variation| {
+        transformed = augment.augmentDigits(&base, augment.seedFor(seed, 0, variation));
+        _ = model.predictFloats(&workspace, &transformed, &probabilities);
+        for (probabilities, 0..) |p, i| sums[i] += p;
+    }
+    const inverse_count = 1.0 / @as(f64, @floatFromInt(count));
+    var best: usize = 0;
+    for (sums, 0..) |sum, i| {
+        probabilities[i] = @floatCast(sum * inverse_count);
+        if (i != 0 and probabilities[i] > probabilities[best]) best = i;
+    }
+    return @intCast(best);
 }
 
 export fn class_count() u32 {

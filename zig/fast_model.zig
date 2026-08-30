@@ -2,7 +2,7 @@ const std = @import("std");
 
 pub const CLASS_COUNT: usize = 11;
 pub const UNKNOWN_CLASS: u8 = 10;
-pub const MODEL_FILENAME = "mnist_reject_v4.mnz";
+pub const MODEL_FILENAME = "models/mnist_reject_v4.mnz";
 const MAGIC = "MNISTZ4\x00";
 const VERSION: u32 = 4;
 const ARCHITECTURE_ID: u32 = 1;

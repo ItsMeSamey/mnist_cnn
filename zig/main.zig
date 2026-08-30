@@ -8,8 +8,8 @@ const UNKNOWN_CLASS = runtime_mod.UNKNOWN_CLASS;
 
 const Options = struct {
     model: []const u8 = runtime_mod.MODEL_FILENAME,
-    images: []const u8 = "datasets/t10k-images.idx3-ubyte",
-    labels: []const u8 = "datasets/t10k-labels.idx1-ubyte",
+    images: []const u8 = "data/t10k-images.idx3-ubyte",
+    labels: []const u8 = "data/t10k-labels.idx1-ubyte",
 };
 
 fn parseArgs(args: []const [:0]const u8) !Options {

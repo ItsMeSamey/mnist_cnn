@@ -2,9 +2,9 @@ const std = @import("std");
 
 pub const CLASS_COUNT: usize = 11;
 pub const UNKNOWN_CLASS: u8 = 10;
-pub const MODEL_FILENAME = "mnist_reject_v3.mnz";
-const MAGIC = "MNISTZ3\x00";
-const VERSION: u32 = 3;
+pub const MODEL_FILENAME = "mnist_reject_v4.mnz";
+const MAGIC = "MNISTZ4\x00";
+const VERSION: u32 = 4;
 const ARCHITECTURE_ID: u32 = 1;
 const IMAGE_MEAN: f32 = 0.13066048;
 const IMAGE_STD: f32 = 0.3081078;
@@ -31,7 +31,7 @@ pub const PARAMETER_COUNT: usize =
     DW4_W + 128 + PW4_W + 128 +
     FC1_W + 160 + FC2_W + 64 + OUT_W + CLASS_COUNT;
 
-pub const SERIALIZED_MODEL_BYTES: usize = HEADER_BYTES + PARAMETER_COUNT * @sizeOf(f32);
+pub const SERIALIZED_MODEL_BYTES: usize = HEADER_BYTES + PARAMETER_COUNT * @sizeOf(f16);
 
 const lanes = std.simd.suggestVectorLength(f32) orelse 4;
 const Vec = @Vector(lanes, f32);
@@ -79,12 +79,37 @@ pub const FastModel = extern struct {
         defer file.close(io);
         var read_buffer: [16 * 1024]u8 = undefined;
         var file_reader = file.reader(io, &read_buffer);
-        const reader = &file_reader.interface;
+        try self.loadReader(&file_reader.interface);
+    }
 
+    /// Load the fp16 deployment stream and expand it once into the fp32 SIMD
+    /// runtime representation. Prediction remains fp32, so quantized storage
+    /// reduces transfer/disk size without making the hot kernels slower.
+    pub fn loadReader(self: *FastModel, reader: *std.Io.Reader) !void {
         var header: [HEADER_BYTES]u8 = undefined;
         try reader.readSliceAll(&header);
         try validateHeader(&header);
-        try reader.readSliceAll(std.mem.asBytes(self));
+
+        const destination: [*]f32 = @ptrCast(self);
+        var packed_bytes: [4096]u8 = undefined;
+        var parameter_index: usize = 0;
+        while (parameter_index < PARAMETER_COUNT) {
+            const count: usize = @min(packed_bytes.len / 2, PARAMETER_COUNT - parameter_index);
+            const bytes = packed_bytes[0 .. count * 2];
+            try reader.readSliceAll(bytes);
+            expandF16(destination + parameter_index, bytes, count);
+            parameter_index += count;
+        }
+    }
+
+    /// Load an already-materialized .mnz image. This is used by WASM after XZ
+    /// decompression because Zig 0.16's XZ reader materializes a whole block.
+    pub fn loadBytes(self: *FastModel, bytes: []const u8) !void {
+        if (bytes.len != SERIALIZED_MODEL_BYTES) return error.InvalidModelSize;
+        try validateHeader(bytes[0..HEADER_BYTES]);
+        const payload = bytes[HEADER_BYTES..];
+        const destination: [*]f32 = @ptrCast(self);
+        expandF16(destination, payload, PARAMETER_COUNT);
     }
 
     pub fn predictBytes(
@@ -127,27 +152,14 @@ pub const FastRuntime = struct {
     }
 };
 
-/// Zero-copy view of a complete .mnz file embedded in a little-endian target.
-/// The generated WASM module aligns the embedded byte array so the parameter
-/// payload can be addressed directly as FastModel without a second copy.
-pub const EmbeddedModel = struct {
-    model: *const FastModel,
-
-    pub fn init(bytes: *align(@alignOf(FastModel)) const [SERIALIZED_MODEL_BYTES]u8) !EmbeddedModel {
-        try validateHeader(bytes[0..HEADER_BYTES]);
-        const payload = bytes[HEADER_BYTES..];
-        return .{ .model = @ptrCast(@alignCast(payload.ptr)) };
+fn expandF16(destination: [*]f32, bytes: []const u8, count: usize) void {
+    std.debug.assert(bytes.len == count * @sizeOf(f16));
+    for (0..count) |i| {
+        const bits = std.mem.readInt(u16, bytes[i * 2 ..][0..2], .little);
+        const half: f16 = @bitCast(bits);
+        destination[i] = @floatCast(half);
     }
-
-    pub inline fn predictBytes(
-        self: EmbeddedModel,
-        workspace: *FastModel.Workspace,
-        image: *const [28][28]u8,
-        probabilities: *[CLASS_COUNT]f32,
-    ) u8 {
-        return self.model.predictBytes(workspace, image, probabilities);
-    }
-};
+}
 
 fn validateHeader(header: []const u8) !void {
     if (header.len != HEADER_BYTES) return error.InvalidModelSize;
@@ -391,7 +403,7 @@ fn softmax(scores: *[CLASS_COUNT]f32) u8 {
 test "model layout constants" {
     try std.testing.expectEqual(@as(usize, 236_811), PARAMETER_COUNT);
     try std.testing.expectEqual(PARAMETER_COUNT * @sizeOf(f32), @sizeOf(FastModel));
-    try std.testing.expectEqual(@as(usize, 947_276), SERIALIZED_MODEL_BYTES);
+    try std.testing.expectEqual(@as(usize, 473_654), SERIALIZED_MODEL_BYTES);
 }
 
 test "softmax is normalized and preserves argmax" {

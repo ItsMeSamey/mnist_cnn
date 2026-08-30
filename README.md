@@ -28,9 +28,9 @@ The exported inference graph is deliberately small and fixed:
   Softmax
 ```
 
-BatchNorm and dropout exist only in PyTorch training. BatchNorm is folded into the exported f32 weights. Zig performs only convolution, depthwise convolution, pointwise convolution, max-pool, ReLU, dense, and softmax.
+BatchNorm and dropout exist only in PyTorch training. BatchNorm is folded before export. The deployment file stores **236,811 fp16 parameters**. Zig expands them once to fp32 at load time, then all hot inference kernels remain fp32/SIMD. This halves the raw model transfer/storage size without relying on slow or inconsistently-supported browser fp16 arithmetic.
 
-The model contains **236,811 f32 parameters**. Native inference keeps the loaded model and two reusable activation buffers in one heap allocation. Prediction performs no allocation and uses SIMD across channels/output neurons. The serialized parameter payload has the exact ABI layout of `FastModel`, which lets the WASM build use embedded weights in-place without copying them.
+Native inference keeps the expanded model and two reusable activation buffers in one heap allocation. Prediction itself allocates nothing.
 
 ## Build
 
@@ -39,58 +39,71 @@ zig build -Doptimize=ReleaseFast
 zig build test -Doptimize=ReleaseFast
 ```
 
+All executable/test targets force Zig 0.16's LLVM backend (`.use_llvm = true`). The browser root module is also built with `.strip = true`.
 
 ## Browser WASM
 
-The `wasm` build target embeds the complete `.mnz` model into `cnn.wasm`. The model bytes occur only once in the module; inference addresses the embedded f32 payload directly and allocates only the reusable activation workspace. WebAssembly SIMD128 is enabled.
+The WASM module does **not** embed the model. The build emits a small runner and a separately downloadable XZ-compressed fp16 model:
 
 ```bash
-zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v3.mnz
+zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v4.mnz
 ```
 
-This writes:
+Outputs:
 
 ```text
 zig-out/bin/cnn.wasm
 zig-out/bin/demo.html
+zig-out/bin/mnist_reject_v4.mnz.xz
 ```
 
-Serve that directory rather than opening the page with `file://`:
+`cnn.wasm` is stripped, built with Zig's LLVM backend, and uses Zig stdlib's `std.compress.xz.Decompress`. The browser downloads the `.mnz.xz`, copies it into the exported staging buffer, and WASM validates/decompresses it before expanding fp16 weights to the fp32 runtime model.
+
+The build uses an XZ/LZMA2 configuration tuned for the byte structure of fp16 weights:
+
+```text
+dict=4KiB, lc=1, lp=1, pb=0, mode=normal, nice=273, mf=bt4, depth=0
+```
+
+On the representative fp16 model this is about 5.7% smaller than `xz -9e`; searching larger dictionaries, all legal `lc/lp/pb` combinations, delta filters, and the available match finders did not beat it. Compression is single-threaded and deterministic. CRC32 is retained in the XZ stream.
+
+Serve the output directory rather than opening the page with `file://`:
 
 ```bash
 python3 -m http.server 8000 -d zig-out/bin
 ```
 
-Then open `http://127.0.0.1:8000/`. The demo runs inference entirely in the browser; it does not POST images to a server.
+Then open `http://127.0.0.1:8000/`. Inference is entirely client-side.
 
-The WASM ABI is intentionally tiny:
+The WASM ABI is intentionally small:
 
 ```text
-image_ptr()          -> pointer to 784 writable u8 pixels
-probabilities_ptr()  -> pointer to 11 f32 probabilities
-predict()            -> predicted class 0..10
-class_count()        -> 11
-unknown_class()      -> 10
-model_bytes()        -> embedded .mnz byte count
-memory               -> exported WebAssembly memory
+allocate_model_buffer(n)     -> temporary writable staging pointer
+load_model()                 -> 0 on successful XZ decode/model load; nonzero on validation failure
+model_loaded()               -> 1 after successful load
+image_ptr()                  -> pointer to 784 writable u8 pixels
+probabilities_ptr()          -> pointer to 11 f32 probabilities
+predict()                    -> predicted class 0..10
+class_count()                -> 11
+unknown_class()              -> 10
+serialized_model_bytes()     -> uncompressed fp16 .mnz byte count
+memory                       -> exported WebAssembly memory
 ```
 
 ## Evaluate
 
-Train/export `mnist_reject_v3.mnz` from the Python project, copy or reference it here, then:
+Train/export `mnist_reject_v4.mnz` from the Python project, then:
 
 ```bash
-./zig-out/bin/cnn --model mnist_reject_v3.mnz
+./zig-out/bin/cnn --model mnist_reject_v4.mnz
 ```
 
 The evaluator only reads the official 10k MNIST test split and prints a `10 x 11` confusion matrix. Column 10 is the false-reject count.
 
 ## Native HTTP API
 
-The native server remains available for non-WASM clients:
-
 ```bash
-./zig-out/bin/cnn-server --model mnist_reject_v3.mnz
+./zig-out/bin/cnn-server --model mnist_reject_v4.mnz
 ```
 
-It accepts exactly 784 image bytes at `/predict` and returns all 11 probabilities. The browser showcase uses the WASM path above instead.
+It accepts exactly 784 image bytes at `/predict` and returns all 11 probabilities. The browser showcase uses WASM instead.

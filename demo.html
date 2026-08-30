@@ -37,7 +37,7 @@
   @media (max-width:760px) { main { grid-template-columns:1fr; padding:16px 0; } }
 </style>
 </head>
-<body data-wasm="./cnn.wasm">
+<body data-wasm="./cnn.wasm" data-model="./mnist_reject_v4.mnz.xz">
 <main>
   <section>
     <h1>Digit recognizer with an escape hatch</h1>
@@ -75,6 +75,7 @@
   const status = document.getElementById('status');
   const widthInput = document.getElementById('width');
   const wasmUrl = document.body.dataset.wasm || './cnn.wasm';
+  const modelUrl = document.body.dataset.model || './mnist_reject_v4.mnz.xz';
   let wasm = null;
 
   ctx.fillStyle = '#000'; ctx.fillRect(0,0,SIZE,SIZE);
@@ -174,8 +175,8 @@
 
   function runPrediction() {
     const pixels=canonicalize();
-    if (!pixels) { answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading embedded model'; return; }
-    if (!wasm) { status.textContent='loading embedded model'; return; }
+    if (!pixels) { answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading WASM + model'; return; }
+    if (!wasm) { status.textContent='loading WASM + model'; return; }
 
     const memory=wasm.memory;
     new Uint8Array(memory.buffer,wasm.image_ptr(),784).set(pixels);
@@ -185,25 +186,35 @@
   }
 
   async function loadWasm() {
-    status.textContent='loading embedded model';
+    status.textContent='loading WASM + compressed fp16 model';
     try {
-      const response=await fetch(wasmUrl);
-      if(!response.ok) throw new Error(`HTTP ${response.status}`);
-      const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{});
+      const [wasmResponse, modelResponse]=await Promise.all([fetch(wasmUrl),fetch(modelUrl)]);
+      if(!wasmResponse.ok) throw new Error(`WASM HTTP ${wasmResponse.status}`);
+      if(!modelResponse.ok) throw new Error(`model HTTP ${modelResponse.status}`);
+      const [{instance}, packed]=await Promise.all([
+        WebAssembly.instantiate(await wasmResponse.arrayBuffer(),{}),
+        modelResponse.arrayBuffer(),
+      ]);
       const exports=instance.exports;
       if(!exports.memory || exports.class_count()!==11 || exports.unknown_class()!==UNKNOWN) throw new Error('incompatible WASM runtime');
+      const bytes=new Uint8Array(packed);
+      const modelPtr=exports.allocate_model_buffer(bytes.length);
+      if(!modelPtr) throw new Error('WASM model allocation failed');
+      new Uint8Array(exports.memory.buffer,modelPtr,bytes.length).set(bytes);
+      const result=exports.load_model();
+      if(result!==0 || exports.model_loaded()!==1) throw new Error(`model decode failed (${result})`);
       wasm=exports;
-      status.textContent=`embedded WASM · ${(wasm.model_bytes()/1024).toFixed(0)} KiB model`;
+      status.textContent=`WASM · fp16/XZ model ${(bytes.length/1024).toFixed(0)} KiB download`;
       schedule(0);
     } catch(err) {
-      status.textContent=`WASM load error: ${err.message}. Serve this directory over HTTP.`;
+      status.textContent=`WASM/model load error: ${err.message}. Serve this directory over HTTP.`;
     }
   }
 
   document.getElementById('predict').addEventListener('click',()=>schedule(0));
   document.getElementById('clear').addEventListener('click',()=>{
     ctx.fillStyle='#000';ctx.fillRect(0,0,SIZE,SIZE); revision++; canonicalize();
-    answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading embedded model';
+    answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading WASM + model';
     for(const row of rows){row.querySelector('.fill').style.width='0';row.querySelector('.pct').textContent='0.0%';}
   });
 

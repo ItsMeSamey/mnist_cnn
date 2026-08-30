@@ -21,7 +21,7 @@ python3 -m venv .venv
 python3 -m pip install -e .
 ```
 
-This installs `mnist-zig-train` and `mnist-zig-eval`. The Python files can still be executed directly.
+This installs `mnist-zig-train` and `mnist-zig-eval`.
 
 Expected dataset layout:
 
@@ -33,6 +33,14 @@ dataset/
   t10k-labels.idx1-ubyte
 ```
 
+## Precision
+
+CUDA training uses PyTorch AMP fp16 by default: expensive forward/backward operations run in fp16 where safe while optimizer/master weights remain fp32 for stability. CPU training remains fp32 because CPU fp16 is generally slower.
+
+Regardless of training device, the deployment exporter quantizes the folded model to **fp16**. Python and Zig expand that fp16 representation to fp32 once at load time and execute the same fp32 inference graph. This keeps the model small without sacrificing the optimized Zig inference path.
+
+Use `--no-amp` only if a CUDA device has mixed-precision problems.
+
 ## 1. Tune on a held-out part of the training split
 
 ```bash
@@ -43,15 +51,7 @@ mnist-zig-train \
   --output tune.mnz
 ```
 
-Model selection reports:
-
-- clean held-out digit accuracy
-- clean-digit false-reject rate
-- deterministic synthetic-reject accuracy
-
-The synthetic validation rejects are generated only from the held-out **training** examples. No official test images are used for epoch selection or augmentation tuning.
-
-The trainer prints the best epoch and a final-training hint.
+Model selection reports clean held-out digit accuracy, clean-digit false-reject rate, and deterministic synthetic-reject accuracy. Synthetic validation rejects are generated only from held-out **training** examples. No official test images are used for epoch selection or augmentation tuning.
 
 ## 2. Retrain from scratch on all 60k training images
 
@@ -62,21 +62,19 @@ mnist-zig-train \
   --epochs N \
   --validation 0 \
   --checkpoint final.pt \
-  --output ../zig/mnist_reject_v3.mnz
+  --output ../zig/mnist_reject_v4.mnz
 ```
 
-This is the model to deploy. Do not resume the validation run for this step: retraining from scratch lets the final model use all 60k training examples.
+Do not resume the validation run for this step. Retraining from scratch lets the final model use all 60k training examples.
 
-CUDA is selected automatically when available. `--no-amp` disables mixed precision. `--resume` resumes an interrupted checkpoint with the exact same training configuration.
-
-`--max-steps-per-epoch` exists only for quick pipeline/debug probes; do not use it for the final model.
+`--resume` resumes an interrupted checkpoint with the exact same training configuration. `--max-steps-per-epoch` is only for quick pipeline/debug probes and should not be used for the final model.
 
 ## 3. Evaluate once on the official test split
 
 Python:
 
 ```bash
-mnist-zig-eval --model ../zig/mnist_reject_v3.mnz
+mnist-zig-eval --model ../zig/mnist_reject_v4.mnz
 ```
 
 Zig:
@@ -84,19 +82,19 @@ Zig:
 ```bash
 cd ../zig
 zig build -Doptimize=ReleaseFast
-./zig-out/bin/cnn --model mnist_reject_v3.mnz
+./zig-out/bin/cnn --model mnist_reject_v4.mnz
 ```
 
-Both runtimes consume the same versioned `.mnz` file. BatchNorm is folded into f32 weights during export, and dropout is removed.
+Both runtimes consume the same versioned fp16 `.mnz` file.
 
 ## Browser deployment
 
-The sibling Zig project owns the browser runtime. After exporting the final model, build the self-contained WASM artifact there:
+The Zig project owns the browser runtime and XZ packaging:
 
 ```bash
 cd ../zig
-zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v3.mnz
+zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v4.mnz
 python3 -m http.server 8000 -d zig-out/bin
 ```
 
-`cnn.wasm` contains the model itself, so the showcase does not require a Python inference server.
+The browser downloads `cnn.wasm` and `mnist_reject_v4.mnz.xz` separately. The WASM module uses Zig stdlib XZ decompression, expands fp16 weights once, and runs inference locally.

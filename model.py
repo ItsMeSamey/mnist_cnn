@@ -10,9 +10,9 @@ import torch.nn.functional as F
 
 IMAGE_MEAN = 0.13066048
 IMAGE_STD = 0.3081078
-MODEL_FILE = "mnist_reject_v3.mnz"
-MAGIC = b"MNISTZ3\0"
-VERSION = 3
+MODEL_FILE = "mnist_reject_v4.mnz"
+MAGIC = b"MNISTZ4\0"
+VERSION = 4
 ARCHITECTURE_ID = 1
 CLASS_COUNT = 11
 UNKNOWN_CLASS = 10
@@ -159,7 +159,9 @@ def make_portable(model: MnistNet) -> PortableMnistNet:
 
 
 def _blob(tensor: torch.Tensor) -> bytes:
-    return tensor.detach().float().cpu().contiguous().numpy().astype("<f4", copy=False).tobytes(order="C")
+    # The deployment format is fp16. Inference runtimes expand to fp32 once at
+    # load time, retaining the fast fp32 SIMD kernels while halving model bytes.
+    return tensor.detach().float().cpu().contiguous().numpy().astype("<f2", copy=False).tobytes(order="C")
 
 
 def _write_standard_conv(file, layer: nn.Conv2d) -> int:
@@ -222,45 +224,47 @@ def export_portable(model: MnistNet, path: str | Path = MODEL_FILE) -> int:
     return parameter_count
 
 
-def _read_f32(file, count: int) -> torch.Tensor:
-    raw = file.read(count * 4)
-    if len(raw) != count * 4:
+def _read_f16(file, count: int) -> torch.Tensor:
+    raw = file.read(count * 2)
+    if len(raw) != count * 2:
         raise ValueError("truncated model")
-    return torch.frombuffer(bytearray(raw), dtype=torch.float32).clone()
+    # Expand once. PortableMnistNet intentionally executes in fp32 so Python and
+    # Zig use the same numerics after deployment quantization.
+    return torch.frombuffer(bytearray(raw), dtype=torch.float16).float()
 
 
 def _read_standard_conv(file, layer: nn.Conv2d) -> None:
     out_channels, in_channels, kh, kw = layer.weight.shape
-    weight = _read_f32(file, kh * kw * in_channels * out_channels)
+    weight = _read_f16(file, kh * kw * in_channels * out_channels)
     weight = weight.reshape(kh, kw, in_channels, out_channels).permute(3, 2, 0, 1)
     layer.weight.copy_(weight)
-    layer.bias.copy_(_read_f32(file, out_channels))
+    layer.bias.copy_(_read_f16(file, out_channels))
 
 
 def _read_depthwise(file, layer: nn.Conv2d) -> None:
     channels, one, kh, kw = layer.weight.shape
     if one != 1 or layer.groups != channels:
         raise ValueError("not a depthwise layer")
-    weight = _read_f32(file, kh * kw * channels).reshape(kh, kw, channels).permute(2, 0, 1).unsqueeze(1)
+    weight = _read_f16(file, kh * kw * channels).reshape(kh, kw, channels).permute(2, 0, 1).unsqueeze(1)
     layer.weight.copy_(weight)
-    layer.bias.copy_(_read_f32(file, channels))
+    layer.bias.copy_(_read_f16(file, channels))
 
 
 def _read_dense(file, layer: nn.Linear) -> None:
     out_features, in_features = layer.weight.shape
-    weight = _read_f32(file, in_features * out_features).reshape(in_features, out_features).t()
+    weight = _read_f16(file, in_features * out_features).reshape(in_features, out_features).t()
     layer.weight.copy_(weight)
-    layer.bias.copy_(_read_f32(file, out_features))
+    layer.bias.copy_(_read_f16(file, out_features))
 
 
 def _read_fc1(file, layer: nn.Linear) -> None:
     out_features, in_features = layer.weight.shape
     if in_features != 128 * 3 * 3:
         raise ValueError("unexpected fc1 shape")
-    weight = _read_f32(file, 3 * 3 * 128 * out_features).reshape(3, 3, 128, out_features)
+    weight = _read_f16(file, 3 * 3 * 128 * out_features).reshape(3, 3, 128, out_features)
     weight = weight.permute(3, 2, 0, 1).reshape(out_features, in_features)
     layer.weight.copy_(weight)
-    layer.bias.copy_(_read_f32(file, out_features))
+    layer.bias.copy_(_read_f16(file, out_features))
 
 
 def load_portable(path: str | Path = MODEL_FILE) -> PortableMnistNet:

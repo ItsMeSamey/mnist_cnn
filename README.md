@@ -12,7 +12,7 @@ zig build test -Doptimize=ReleaseFast
 zig build wasm -Doptimize=ReleaseFast
 ```
 
-The WASM build emits `zig-out/bin/cnn.wasm`. It consumes the raw `.mnz` model directly. There is no HTTP server or compressed-model/XZ path.
+The WASM build emits a self-contained `zig-out/bin/cnn.wasm` with `models/cnn.mnz` embedded at compile time. The browser only loads the WASM module; there is no model upload ABI, HTTP server, or compressed-model/XZ path.
 
 ## Inference
 

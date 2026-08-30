@@ -102,7 +102,7 @@ pub const FastModel = extern struct {
         }
     }
 
-    /// Load an already-materialized .mnz image, used by the WASM staging ABI.
+    /// Load an already-materialized .mnz image, including the model embedded in WASM.
     pub fn loadBytes(self: *FastModel, bytes: []const u8) !void {
         if (bytes.len != SERIALIZED_MODEL_BYTES) return error.InvalidModelSize;
         try validateHeader(bytes[0..HEADER_BYTES]);

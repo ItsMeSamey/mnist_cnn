@@ -73,6 +73,15 @@ fn addWasmBuild(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
     wasm_module.addImport("runtime", runtime_module);
     wasm_module.addImport("augment", augment_module);
 
+    // The browser artifact is self-contained: compile the deployment model into
+    // the WASM data section rather than requiring a second fetch/upload ABI.
+    const embedded_model_module = b.createModule(.{
+        .root_source_file = b.path("models/embed.zig"),
+        .target = wasm_target,
+        .optimize = runtime_optimize,
+    });
+    wasm_module.addImport("embedded_model", embedded_model_module);
+
     const wasm = b.addExecutable(.{ .name = "cnn", .root_module = wasm_module, .use_llvm = true });
     wasm.entry = .disabled;
     wasm.rdynamic = true;

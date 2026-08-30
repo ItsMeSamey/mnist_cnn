@@ -12,6 +12,7 @@ __pycache__/
 htmlcov/
 build/
 dist/
+uv.lock
 
 # PyTorch training artifacts
 *.pt
@@ -26,13 +27,3 @@ wandb/
 zig-cache/
 zig-out/
 
-# Generated deployment models
-models/*.mnz
-models/*.mnz.xz
-
-# Editors / OS
-.DS_Store
-Thumbs.db
-*.swp
-*.swo
-*~

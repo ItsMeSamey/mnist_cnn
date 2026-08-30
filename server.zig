@@ -1,6 +1,9 @@
 const std = @import("std");
 const net = std.Io.net;
-const FastRuntime = @import("fast_model.zig").FastRuntime;
+const runtime_mod = @import("fast_model.zig");
+const FastRuntime = runtime_mod.FastRuntime;
+const CLASS_COUNT = runtime_mod.CLASS_COUNT;
+const UNKNOWN_CLASS = runtime_mod.UNKNOWN_CLASS;
 
 const Request = struct {
     method: []const u8,
@@ -38,18 +41,13 @@ fn parseRequest(input: []const u8) !Request {
 fn readRequest(reader: *std.Io.Reader, buffer: []u8) !Request {
     var used: usize = 0;
     var expected: ?usize = null;
-
     while (true) {
-        if (expected) |len| {
-            if (used >= len) return parseRequest(buffer[0..len]);
-        }
+        if (expected) |len| if (used >= len) return parseRequest(buffer[0..len]);
         if (used == buffer.len) return error.RequestTooLarge;
-
         var slices = [_][]u8{buffer[used..]};
         const n = reader.readVec(&slices) catch return error.InvalidRequest;
-        if (n == 0) continue;
+        if (n == 0) return error.UnexpectedEof;
         used += n;
-
         if (expected == null) {
             if (std.mem.indexOf(u8, buffer[0..used], "\r\n\r\n")) |header_end| {
                 const body_len = try parseContentLength(buffer[0..header_end]);
@@ -66,11 +64,19 @@ fn sendStatus(writer: *std.Io.Writer, code: u16) !void {
     try writer.flush();
 }
 
+fn parseModelArg(args: []const [:0]const u8) ![]const u8 {
+    if (args.len == 1) return runtime_mod.MODEL_FILENAME;
+    if (args.len == 3 and std.mem.eql(u8, args[1], "--model")) return args[2];
+    return error.InvalidArgument;
+}
+
 pub fn main(init: std.process.Init) !void {
     const io = init.io;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const model_path = try parseModelArg(args);
     const runtime = try init.gpa.create(FastRuntime);
     defer init.gpa.destroy(runtime);
-    try runtime.load(io);
+    try runtime.load(io, model_path);
 
     var address: net.IpAddress = .{ .ip4 = net.Ip4Address.loopback(5000) };
     var server = try address.listen(io, .{ .reuse_address = true });
@@ -90,7 +96,7 @@ pub fn main(init: std.process.Init) !void {
             continue;
         };
 
-        var write_buf: [1024]u8 = undefined;
+        var write_buf: [1536]u8 = undefined;
         var stream_writer = stream.writer(io, &write_buf);
         const writer = &stream_writer.interface;
 
@@ -105,13 +111,14 @@ pub fn main(init: std.process.Init) !void {
         }
 
         const image: *const [28][28]u8 = @ptrCast(req.body.ptr);
-        var scores: [10]f32 = undefined;
+        var scores: [CLASS_COUNT]f32 = undefined;
         const prediction = runtime.model.predictBytes(&runtime.workspace, image, &scores);
-        var body_buf: [640]u8 = undefined;
+        var body_buf: [1024]u8 = undefined;
+        const label = if (prediction == UNKNOWN_CLASS) "unknown" else "digit";
         const body = try std.fmt.bufPrint(
             &body_buf,
-            "{{\"percentages\":[{d},{d},{d},{d},{d},{d},{d},{d},{d},{d}],\"prediction\":{d}}}",
-            .{ scores[0], scores[1], scores[2], scores[3], scores[4], scores[5], scores[6], scores[7], scores[8], scores[9], prediction },
+            "{{\"percentages\":[{d},{d},{d},{d},{d},{d},{d},{d},{d},{d},{d}],\"prediction\":{d},\"label\":\"{s}\"}}",
+            .{ scores[0], scores[1], scores[2], scores[3], scores[4], scores[5], scores[6], scores[7], scores[8], scores[9], scores[10], prediction, label },
         );
         try writer.print("HTTP/1.1 200 OK\r\nContent-Type:application/json\r\nAccess-Control-Allow-Origin:*\r\nContent-Length:{d}\r\nConnection:close\r\n\r\n", .{body.len});
         try writer.writeAll(body);

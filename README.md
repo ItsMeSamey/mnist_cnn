@@ -1,52 +1,58 @@
-# MNIST CNN in Zig
+# MNIST + reject classifier in Zig
 
-Single-threaded CPU implementation of the trained 99.24% MNIST model. The inference path is specialized for this network and runs with f32 parameters while remaining compatible with the existing f64 `.cnn` model file.
+Single-threaded CPU inference for the PyTorch-trained model in the sibling Python project. Requires **Zig 0.16.0**.
 
-Requires **Zig 0.16.0**.
+The model has 11 outputs: digits `0..9` and class `10` = **unknown / reject**. The reject class is trained on overlapping same/different digits, multiple digits, destroyed digits, strong noise, sparse pixels, blobs, scribbles, fragments, textures, and blank/faint input.
 
-## Evaluate
+## Architecture
+
+The exported inference graph is deliberately small and fixed:
+
+```text
+28x28x1
+  Conv5x5 1->32 + ReLU
+  MaxPool2
+  DWConv3x3 32 + ReLU
+  Conv1x1 32->64 + ReLU
+  DWConv3x3 64 + ReLU
+  Conv1x1 64->96 + ReLU
+  MaxPool2
+  DWConv3x3 96 + ReLU
+  Conv1x1 96->128 + ReLU
+  DWConv3x3 128 + ReLU
+  Conv1x1 128->128 + ReLU
+  MaxPool2
+  Dense 1152->160 + ReLU
+  Dense 160->64 + ReLU
+  Dense 64->11
+  Softmax
+```
+
+BatchNorm and dropout exist only in PyTorch training. BatchNorm is folded into the exported f32 weights. Zig performs only convolution, depthwise convolution, pointwise convolution, max-pool, ReLU, dense, and softmax.
+
+The model contains **236,811 f32 parameters**. The runtime is one heap allocation containing the model and two reusable activation buffers. Prediction performs no allocation and uses SIMD across channels/output neurons.
+
+## Build
 
 ```bash
 zig build -Doptimize=ReleaseFast
-./zig-out/bin/cnn --test
+zig build test -Doptimize=ReleaseFast
 ```
 
-The default mode is also evaluation, so `./zig-out/bin/cnn` is equivalent.
+## Evaluate
 
-The fast runtime:
-
-- loads f64 parameters directly into the f32 inference layout without retaining a second full model copy;
-- uses one heap allocation for model parameters plus reusable inference workspace;
-- vectorizes the parallel convolution branches and dense dot products;
-- performs no allocation per image;
-- stays single-threaded and CPU-only.
-
-## Train
-
-Start from a fresh initialization:
+Train/export `mnist_reject_v3.mnz` from the Python project, copy or reference it here, then:
 
 ```bash
-./zig-out/bin/cnn --train
+./zig-out/bin/cnn --model mnist_reject_v3.mnz
 ```
 
-Continue from the existing model:
-
-```bash
-./zig-out/bin/cnn --continue
-```
-
-Training uses bounded augmentation: each selected source image produces 3 to 6 distinct randomized transforms instead of potentially expanding by roughly half of every transform type. Available transforms include translation, rotation, isotropic and anisotropic scaling, shear, combined affine warps, perspective, radial, wave and smooth elastic distortion, blur, motion blur, sharpening, dilation, erosion, intensity/gamma changes, noise, and cutout.
+The evaluator only reads the official 10k MNIST test split and prints a `10 x 11` confusion matrix. Column 10 is the false-reject count.
 
 ## Demo server
 
 ```bash
-zig build serve -Doptimize=ReleaseFast
+./zig-out/bin/cnn-server --model mnist_reject_v3.mnz
 ```
 
-Then open `demo.html`. The server listens on `127.0.0.1:5000` and accepts a 784-byte image at `POST /predict`.
-
-## Tests
-
-```bash
-zig build test
-```
+Open `demo.html`. It performs live 28x28 canonicalization in the browser and POSTs exactly 784 bytes to `/predict` (or `http://127.0.0.1:5000/predict` when opened as a local file). The UI displays `?` when class 10 wins.

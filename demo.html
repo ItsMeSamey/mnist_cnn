@@ -1,237 +1,197 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>MNIST Digit Recognizer</title>
-  <script src="https://cdn.tailwindcss.com"></script>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css">
-  <script src="https://unpkg.com/paper@0.12.15/dist/paper-full.min.js"></script>
-  <style>
-    body { font-family: 'Inter', sans-serif; }
-    input[type="range"]::-webkit-slider-thumb, input[type="range"]::-moz-range-thumb { background: #3b82f6; }
-    input[type="checkbox"] { accent-color: #3b82f6; }
-  </style>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MNIST + Reject Class</title>
+<style>
+  :root { color-scheme: dark; --bg:#080b10; --panel:#10151d; --line:#263141; --muted:#7f8b9b; --text:#eef3f8; --accent:#8ee6c2; --warn:#ffca7a; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; display:grid; place-items:center; background:radial-gradient(circle at 50% 0,#16202c 0,#080b10 45%); color:var(--text); font:14px/1.45 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; }
+  main { width:min(920px,94vw); display:grid; grid-template-columns:minmax(300px,1fr) minmax(280px,.82fr); gap:18px; }
+  section { background:color-mix(in srgb,var(--panel) 92%,transparent); border:1px solid var(--line); border-radius:18px; padding:18px; box-shadow:0 20px 80px #0008; }
+  h1 { margin:0 0 4px; font:600 clamp(20px,3vw,30px)/1.1 system-ui,sans-serif; letter-spacing:-.03em; }
+  .sub { color:var(--muted); margin-bottom:16px; }
+  .draw-wrap { position:relative; width:min(100%,480px); aspect-ratio:1; margin:auto; border-radius:14px; overflow:hidden; border:1px solid #313c4d; background:#000; touch-action:none; }
+  #draw { width:100%; height:100%; display:block; cursor:crosshair; }
+  .toolbar { display:flex; gap:10px; margin-top:12px; align-items:center; }
+  button { border:1px solid var(--line); background:#151c26; color:var(--text); padding:9px 13px; border-radius:10px; cursor:pointer; font:inherit; }
+  button:hover { border-color:#48566a; }
+  label { color:var(--muted); margin-left:auto; display:flex; gap:8px; align-items:center; }
+  input[type=range] { width:120px; }
+  .hero { display:flex; align-items:center; gap:14px; margin-bottom:14px; }
+  #answer { width:88px; height:88px; display:grid; place-items:center; border-radius:18px; background:#090d12; border:1px solid var(--line); font:700 48px/1 system-ui,sans-serif; }
+  #answer.unknown { color:var(--warn); }
+  #answer.digit { color:var(--accent); }
+  #status { color:var(--muted); }
+  #confidence { color:var(--text); font-size:18px; }
+  .model-view { display:flex; gap:12px; align-items:center; padding:10px 0 16px; border-bottom:1px solid var(--line); margin-bottom:14px; }
+  #preview { width:112px; height:112px; image-rendering:pixelated; border-radius:10px; background:#000; border:1px solid var(--line); }
+  .legend { color:var(--muted); font-size:12px; }
+  .bars { display:grid; gap:7px; }
+  .row { display:grid; grid-template-columns:20px 1fr 58px; gap:8px; align-items:center; }
+  .track { height:8px; border-radius:999px; background:#080c11; overflow:hidden; border:1px solid #202937; }
+  .fill { height:100%; width:0; background:var(--accent); transition:width 80ms linear; }
+  .row.unknown .fill { background:var(--warn); }
+  .pct { color:var(--muted); text-align:right; font-size:12px; }
+  @media (max-width:760px) { main { grid-template-columns:1fr; padding:16px 0; } }
+</style>
 </head>
-<body class="bg-gray-900 flex items-center justify-center min-h-screen p-4">
-  <div class="flex flex-col items-center gap-4 w-full max-w-md">
-    <h1 class="text-3xl font-bold text-white mb-4">Digit Recognizer</h1>
-
-    <div class="flex flex-col sm:flex-row gap-4 w-full justify-center">
-      <div class="flex flex-col items-center flex-1">
-        <h2 class="text-xl font-semibold text-white mb-2">Draw Here</h2>
-        <div class="relative w-70 h-70 rounded-lg shadow-lg">
-          <canvas id="previewCanvas" width="28" height="28" class="rounded shadow-md bg-white pointer-events-none absolute" style="image-rendering: pixelated; width: 280px; height: 280px;"></canvas>
-          <canvas id="drawingCanvas" width="280" height="280" class="rounded shadow-md cursor-crosshair bg-white" style="width: 280px; height: 280px;"></canvas>
-        </div>
-      </div>
+<body data-api="">
+<main>
+  <section>
+    <h1>Digit recognizer with an escape hatch</h1>
+    <div class="sub">Draw one digit. Multiple digits, noise, scraps and unfinished strokes may resolve to <b>?</b>.</div>
+    <div class="draw-wrap"><canvas id="draw" width="320" height="320"></canvas></div>
+    <div class="toolbar">
+      <button id="clear" type="button">clear</button>
+      <button id="predict" type="button">predict now</button>
+      <label>stroke <input id="width" type="range" min="6" max="34" value="18"></label>
     </div>
+  </section>
 
-    <div class="flex gap-4 w-full justify-center mt-4">
-      <button id="clearButton" class="bg-gray-700 hover:bg-gray-600 text-white font-semibold rounded-md py-2 px-4 border border-gray-600 flex-1 flex items-center justify-center">
-        <i class="fas fa-trash mr-2"></i> Clear
-      </button>
-      <button id="predictButton" class="bg-blue-500 hover:bg-blue-600 text-white font-semibold rounded-md py-2 px-4 flex-1 flex items-center justify-center">
-        <i class="fas fa-magnifying-glass mr-2"></i> Predict
-      </button>
+  <section>
+    <div class="hero">
+      <div id="answer">·</div>
+      <div><div id="confidence">waiting for ink</div><div id="status">11-way model: 0–9 + unknown</div></div>
     </div>
-
-    <div class="flex flex-col gap-3 w-full text-white mt-4">
-      <div class="flex justify-between items-center">
-        <label for="smoothingRange">Smoothing:</label>
-        <input id="smoothingRange" type="range" min="0" max="20" value="10" step="0.1" class="w-32">
-      </div>
-      <div class="flex justify-between items-center">
-        <label for="strokeWidthRange">Base Stroke Width:</label>
-        <input id="strokeWidthRange" type="range" min="1" max="50" value="20" step="0.1" class="w-32">
-      </div>
-      <div class="flex justify-between items-center">
-        <label for="blurRange">Blur:</label>
-        <input id="blurRange" type="range" min="0" max="2" value="0" step="0.01" class="w-32">
-      </div>
-      <div class="flex justify-between items-center">
-        <label for="contrastRange">Contrast:</label>
-        <input id="contrastRange" type="range" min="0" max="100" value="100" class="w-32">
-      </div>
+    <div class="model-view">
+      <canvas id="preview" width="28" height="28"></canvas>
+      <div class="legend">Exact 28×28 input sent to the model.<br>Glyphs are cropped, aspect-preserved and centered. Very sparse strokes are not blown up.</div>
     </div>
+    <div id="bars" class="bars"></div>
+  </section>
+</main>
+<script>
+(() => {
+  const SIZE = 320;
+  const UNKNOWN = 10;
+  const draw = document.getElementById('draw');
+  const ctx = draw.getContext('2d', {willReadFrequently:true});
+  const preview = document.getElementById('preview');
+  const pctx = preview.getContext('2d', {willReadFrequently:true});
+  const answer = document.getElementById('answer');
+  const confidence = document.getElementById('confidence');
+  const status = document.getElementById('status');
+  const widthInput = document.getElementById('width');
+  const api = document.body.dataset.api || (location.protocol === 'file:' ? 'http://127.0.0.1:5000/predict' : '/predict');
 
-    <span id="predictionDisplay" class="text-2xl font-bold text-green-400 mt-4"></span>
-  </div>
+  ctx.fillStyle = '#000'; ctx.fillRect(0,0,SIZE,SIZE);
+  ctx.strokeStyle = '#fff'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  pctx.fillStyle = '#000'; pctx.fillRect(0,0,28,28);
 
-  <script>
-    paper.setup('drawingCanvas');
-    const tool = new paper.Tool();
-    const previewCtx = previewCanvas.getContext('2d');
-    previewCtx.fillStyle = 'white';
+  const rows = [];
+  const bars = document.getElementById('bars');
+  for (let i=0;i<11;i++) {
+    const row = document.createElement('div'); row.className = 'row' + (i===UNKNOWN ? ' unknown' : '');
+    row.innerHTML = `<span>${i===UNKNOWN?'?':i}</span><div class="track"><div class="fill"></div></div><span class="pct">0.0%</span>`;
+    bars.appendChild(row); rows.push(row);
+  }
 
-    let lastPath = null;
-    let strokeWidth = 20;
-    let smoothing = 10;
-    let blurAmount = 0;
-    let contrastAmount = 100;
+  let drawing = false, lastX = 0, lastY = 0, revision = 0, timer = 0, inflight = false, queued = false;
 
-    let inflight = false;
-    async function lazyPredict() {
-      if (inflight) return;
-      inflight = true;
-      try {
-        await handlePredict();
-      } catch (err) {
-        console.error(err);
-      }
-      inflight = false;
+  function point(e) {
+    const r = draw.getBoundingClientRect();
+    return [(e.clientX-r.left)*SIZE/r.width, (e.clientY-r.top)*SIZE/r.height];
+  }
+  function begin(e) {
+    drawing = true; draw.setPointerCapture(e.pointerId);
+    [lastX,lastY] = point(e);
+    ctx.beginPath(); ctx.arc(lastX,lastY,+widthInput.value/2,0,Math.PI*2); ctx.fillStyle='#fff'; ctx.fill();
+    changed(35);
+  }
+  function move(e) {
+    if (!drawing) return;
+    const [x,y] = point(e);
+    ctx.lineWidth = +widthInput.value; ctx.beginPath(); ctx.moveTo(lastX,lastY); ctx.lineTo(x,y); ctx.stroke();
+    lastX=x; lastY=y; changed(60);
+  }
+  function end(e) { if (!drawing) return; drawing=false; try{draw.releasePointerCapture(e.pointerId)}catch{} changed(0); }
+  draw.addEventListener('pointerdown', begin); draw.addEventListener('pointermove', move); draw.addEventListener('pointerup', end); draw.addEventListener('pointercancel', end);
+
+  function changed(delay) { revision++; schedule(delay); }
+  function schedule(delay=55) { clearTimeout(timer); timer=setTimeout(runPrediction, delay); }
+
+  function sourceInkStats() {
+    const data = ctx.getImageData(0,0,SIZE,SIZE).data;
+    let minX=SIZE,minY=SIZE,maxX=-1,maxY=-1,pixels=0,mass=0;
+    for (let y=0;y<SIZE;y++) for (let x=0;x<SIZE;x++) {
+      const v=data[(y*SIZE+x)*4];
+      if (v>8) { pixels++; mass+=v; if(x<minX)minX=x;if(x>maxX)maxX=x;if(y<minY)minY=y;if(y>maxY)maxY=y; }
     }
-    function updatePreview() {
-      previewCtx.fillRect(0, 0, 28, 28);
+    return {minX,minY,maxX,maxY,pixels,mass};
+  }
 
-      // If we dont create a new canvas, the filter will not work properly
-      // eg. the blur filter's slider will start to show staircase effect (as if it has 3 steps for eg)
-      // I dont know the reason for this bug but one solution is to create a new canvas
-      const tempCanvas = document.createElement('canvas');
-      tempCanvas.width = drawingCanvas.width;
-      tempCanvas.height = drawingCanvas.height;
-      const tempCtx = tempCanvas.getContext('2d');
-      tempCtx.drawImage(drawingCanvas, 0, 0);
-      previewCtx.drawImage(tempCanvas, 0, 0, tempCanvas.width, tempCanvas.height, 0, 0, 28, 28);
+  function canvasToBytes(canvasCtx) {
+    const rgba=canvasCtx.getImageData(0,0,28,28).data, out=new Uint8Array(784);
+    for(let i=0;i<784;i++) out[i]=rgba[i*4];
+    return out;
+  }
 
-      lazyPredict();
-    }
+  function canonicalize() {
+    const s=sourceInkStats();
+    pctx.setTransform(1,0,0,1,0,0); pctx.fillStyle='#000'; pctx.fillRect(0,0,28,28); pctx.imageSmoothingEnabled=true; pctx.imageSmoothingQuality='high';
+    if (s.pixels===0) return null;
 
-    function updateFilter() {
-      let filters = '';
-      if (blurAmount > 0) filters += `blur(${blurAmount}px) `;
-      if (contrastAmount !== 100) filters += `contrast(${contrastAmount}%) `;
-      previewCtx.filter = filters.trim();
-      updatePreview();
-    }
-
-    strokeWidthRange.addEventListener('input', (e) => {
-      strokeWidth = parseInt(e.target.value);
-      if (lastPath) {
-        lastPath.strokeWidth = strokeWidth;
-        paper.view.draw();
-      }
-      updatePreview();
-    });
-
-    smoothingRange.addEventListener('input', (e) => {
-      smoothing = parseFloat(e.target.value);
-      updatePreview();
-    });
-    blurRange.addEventListener('input', (e) => {
-      blurAmount = parseFloat(e.target.value);
-      updateFilter();
-    });
-    contrastRange.addEventListener('input', (e) => {
-      contrastAmount = parseFloat(e.target.value);
-      updateFilter();
-    });
-
-    tool.onMouseDown = function(event) {
-      path = new paper.Path({
-        segments: [event.point],
-        strokeColor: 'black',
-        strokeWidth: strokeWidth,
-        strokeCap: 'round',
-        strokeJoin: 'round'
-      });
-      lastPath = path;
-    };
-
-    tool.onMouseDrag = function(event) {
-      if (path) path.add(event.point);
-      updatePreview();
-    };
-
-    tool.onMouseUp = function(event) {
-      if (path && smoothing > 0) path.simplify(smoothing);
-      updatePreview();
-    };
-
-    function getGrayscaleImageData() {
-      updatePreview();
-
-      const imageData = previewCtx.getImageData(0, 0, 28, 28);
-      const pixels = imageData.data;
-      const grayscaleImage = new Uint8Array(28 * 28);
-
-      for (let i = 0; i < pixels.length; i += 4) {
-        const r = pixels[i];
-        const g = pixels[i + 1];
-        const b = pixels[i + 2];
-        const gray = 0.299 * r + 0.587 * g + 0.114 * b;
-        grayscaleImage[i / 4] = 255 - gray;
-      }
-
-      return grayscaleImage;
+    // Do not turn an initial dot/tiny unfinished stroke into a giant MNIST-looking blob.
+    if (s.pixels < 520) {
+      pctx.drawImage(draw,0,0,SIZE,SIZE,0,0,28,28);
+      return canvasToBytes(pctx);
     }
 
-    function printImageToConsole(imageData) {
-      return;
-      const asciiChars = " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
-      const numChars = asciiChars.length;
-      const width = 28;
-      const height = 28;
+    const bw=s.maxX-s.minX+1, bh=s.maxY-s.minY+1;
+    const pad=Math.max(4,Math.round(Math.max(bw,bh)*0.06));
+    const sx=Math.max(0,s.minX-pad), sy=Math.max(0,s.minY-pad);
+    const sw=Math.min(SIZE-sx,bw+pad*2), sh=Math.min(SIZE-sy,bh+pad*2);
+    const scale=20/Math.max(sw,sh), dw=sw*scale, dh=sh*scale;
+    const dx=(28-dw)/2, dy=(28-dh)/2;
+    pctx.drawImage(draw,sx,sy,sw,sh,dx,dy,dw,dh);
 
-      if (imageData.length !== width * height) {
-        console.error("Image data size is not 28x28.");
-        return;
-      }
-
-      let output = '';
-      for (let y = 0; y < height; y++) {
-        let rowString = '';
-        for (let x = 0; x < width; x++) {
-          const pixelValue = imageData[y * width + x];
-          const normalizedValue = pixelValue / 255;
-          const charIndex = Math.min(Math.floor(normalizedValue * numChars), numChars - 1);
-          rowString += asciiChars[charIndex];
-        }
-        output += rowString + '\n';
-      }
-      console.log(`--- Image Data (ASCII) ---\n${output}\n--------------------------`);
-    }
-
-    async function handlePredict() {
-      if (paper.project.activeLayer.children.length === 0) {
-        return;
-      }
-
-      const grayscaleImageData = getGrayscaleImageData();
-      printImageToConsole(grayscaleImageData);
-
-      try {
-        const res = await fetch('http://localhost:5000/predict', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/octet-stream'
-          },
-          body: grayscaleImageData,
-        });
-
-        if (!res.ok) {
-          const errorData = await res.json().catch(() => ({ message: 'Unknown server error' }));
-          throw new Error(`Prediction failed: Status ${res.status}. ${errorData.message || res.statusText}`);
-        }
-
-        const data = await res.json();
-        predictionDisplay.textContent = `Predicted ${data.prediction} with confidence ${(data.percentages[data.prediction]*100).toFixed(2)}`;
-      } catch (err) {
-        console.error(err);
+    // MNIST-style center-of-mass correction.
+    let bytes=canvasToBytes(pctx), mass=0,mx=0,my=0;
+    for(let y=0;y<28;y++) for(let x=0;x<28;x++){ const v=bytes[y*28+x]; mass+=v; mx+=v*x; my+=v*y; }
+    if (mass>0) {
+      const shiftX=Math.round(13.5-mx/mass), shiftY=Math.round(13.5-my/mass);
+      if (shiftX || shiftY) {
+        const tmp=document.createElement('canvas'); tmp.width=28;tmp.height=28;
+        const t=tmp.getContext('2d'); t.fillStyle='#000';t.fillRect(0,0,28,28);t.drawImage(preview,0,0);
+        pctx.fillStyle='#000';pctx.fillRect(0,0,28,28);pctx.drawImage(tmp,shiftX,shiftY);
+        bytes=canvasToBytes(pctx);
       }
     }
+    return bytes;
+  }
 
-    predictButton.addEventListener('click', handlePredict);
+  function show(data) {
+    const p=data.percentages, pred=data.prediction;
+    for(let i=0;i<rows.length;i++) { const v=100*(p[i]||0); rows[i].querySelector('.fill').style.width=`${Math.min(100,v)}%`; rows[i].querySelector('.pct').textContent=`${v.toFixed(1)}%`; }
+    const unknown=pred===UNKNOWN;
+    answer.textContent=unknown?'?':String(pred); answer.className=unknown?'unknown':'digit';
+    confidence.textContent=unknown ? `unknown ${(p[UNKNOWN]*100).toFixed(1)}%` : `${pred} · ${(p[pred]*100).toFixed(1)}%`;
+    status.textContent=unknown ? "model declined to force a digit" : `unknown ${(p[UNKNOWN]*100).toFixed(1)}%`;
+  }
 
-    clearButton.addEventListener('click', () => {
-      paper.project.activeLayer.removeChildren();
-      paper.view.draw();
-      lastPath = null;
-      updatePreview();
-    });
+  async function runPrediction() {
+    if (inflight) { queued=true; return; }
+    const captured=revision, pixels=canonicalize();
+    if (!pixels) { answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent='11-way model: 0–9 + unknown'; return; }
+    inflight=true;
+    try {
+      const res=await fetch(api,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:pixels});
+      if(!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data=await res.json();
+      if(captured===revision) show(data);
+    } catch(err) { if(captured===revision) status.textContent=`prediction error: ${err.message}`; }
+    finally { inflight=false; if(queued || captured!==revision){queued=false;schedule(0);} }
+  }
 
-    updatePreview();
-  </script>
+  document.getElementById('predict').addEventListener('click',()=>schedule(0));
+  document.getElementById('clear').addEventListener('click',()=>{
+    ctx.fillStyle='#000';ctx.fillRect(0,0,SIZE,SIZE); revision++; canonicalize();
+    answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent='11-way model: 0–9 + unknown';
+    for(const row of rows){row.querySelector('.fill').style.width='0';row.querySelector('.pct').textContent='0.0%';}
+  });
+})();
+</script>
 </body>
 </html>

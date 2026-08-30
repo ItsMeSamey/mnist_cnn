@@ -1,10 +1,14 @@
 from __future__ import annotations
 
+import argparse
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from inference import Model, np
 
-MODEL = Model()
+import torch
+
+from model import MODEL_FILE, UNKNOWN_CLASS, load_portable
+
+MODEL = None
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -41,11 +45,17 @@ class Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
             return
 
-        image = np.frombuffer(raw, dtype=np.uint8).reshape(28, 28)
-        scores = MODEL.predict(image)
-        prediction = int(np.argmax(scores))
+        image = torch.frombuffer(bytearray(raw), dtype=torch.uint8).reshape(1, 1, 28, 28).float().div_(255.0)
+        assert MODEL is not None
+        with torch.inference_mode():
+            probabilities = torch.softmax(MODEL(image), dim=1)[0]
+        prediction = int(probabilities.argmax())
         payload = json.dumps(
-            {"percentages": scores.tolist(), "prediction": prediction},
+            {
+                "percentages": probabilities.tolist(),
+                "prediction": prediction,
+                "label": "unknown" if prediction == UNKNOWN_CLASS else "digit",
+            },
             separators=(",", ":"),
         ).encode()
         self._headers(200, len(payload))
@@ -56,8 +66,17 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    server = HTTPServer(("127.0.0.1", 5000), Handler)
-    print("http://127.0.0.1:5000")
+    global MODEL
+    parser = argparse.ArgumentParser(description="Serve the exported MNIST/reject model")
+    parser.add_argument("--model", default=MODEL_FILE)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=5000)
+    args = parser.parse_args()
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    MODEL = load_portable(args.model).eval()
+    server = HTTPServer((args.host, args.port), Handler)
+    print(f"http://{args.host}:{args.port}")
     server.serve_forever()
 
 

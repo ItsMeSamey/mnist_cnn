@@ -1,171 +1,107 @@
 const std = @import("std");
-const CNN = @import("nn/cnn.zig").CNN;
-const meta = @import("nn/meta.zig");
-const Layer = @import("nn/layers.zig");
-const Logger = @import("nn/logger.zig");
-const Loss = @import("nn/functions_loss.zig");
-const Activation = @import("nn/functions_activate.zig");
-const Reset = @import("nn/functions_reset.zig");
+const cnn = @import("model.zig").cnn;
+const FastModel = @import("fast_model.zig").FastModel;
+const FastRuntime = @import("fast_model.zig").FastRuntime;
 const MNIST = @import("read_minst.zig");
-
-const resetter = Reset.getNudger(.{
-  .min = -0.1,
-  .max = 0.1,
-  .epsilon = 1e-4,
-
-  .biases_min = -0.1,
-  .biases_max = 0.1,
-  .biases_epsilon = 1e-4,
-});
-
-// const resetter = Reset.getFuncApplier(struct {
-//   fn change (typeenum: enum{weight, bias}, r: std.Random, float_val: anytype) @TypeOf(float_val) {
-//     _ = typeenum;
-//     if (@abs(float_val) >= 0.01) return float_val;
-//     const f = r.float(@TypeOf(float_val)) * 100 - 50;
-//     return if (@abs(f) < 0.01) 0.1 * std.math.sign(f) else f;
-//   }
-// }.change);
-
-const ConvoLayer = Layer.mergeArray([_]Layer.LayerType{
-  Layer.getConvolver(4, 4, 1, 1, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getConvolver(2, 2, 2, 2, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getFlattener(),
-  Layer.getDense(7*7, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getDense(10, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-});
-
-pub const cnn = CNN(f64, 28, 28, Loss.MeanSquaredError, [_]Layer.LayerType{
-  Layer.getLRFnWrapped(Layer.mergeAny(.{
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-    ConvoLayer,
-  }), struct {
-    pub fn f(F: type, L: type) type {
-      return struct {
-        pub fn mutate(_: *@This(), learning_rate: F) F {
-          _ = L; return learning_rate;
-          // return learning_rate / @as(F, @floatFromInt(L.Layers.len));
-        }
-    };
-    }
-  }.f),
-
-  Layer.getDense(100, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getDense(100, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getDense(50, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getDense(50, .{.get_activator = Activation.getPReLU(0.125), .reset = resetter}),
-  Layer.getDense(10, .{.get_activator = Activation.NormalizeSquared, .reset = resetter}),
-});
+const Logger = @import("nn/logger.zig");
 
 const MNISTIterator = MNIST.GetMinstIterator(28, 28);
+const Mode = enum { evaluate, retrain, continue_run };
 
-pub fn getTester(allocator: std.mem.Allocator) !cnn.Tester {
-  var trainer: cnn.Trainer = undefined;
+comptime {
+    if (!std.mem.eql(u8, cnn.cnn_filename, FastModel.model_filename))
+        @compileError("fast runtime model filename does not match training model");
+    if (@sizeOf(cnn.Tester) != FastModel.serialized_model_bytes)
+        @compileError("fast runtime serialized model size does not match training model");
+}
 
-  if (try cnn.Tester.exists()) {
-    try Logger.writer.print("Cnn model found, (r)etrain / (c)ontinue / (u)nsettle / (t)est > ", .{});
-    try Logger.buffered.flush();
-
-    const stdin = std.io.getStdIn().reader();
-    const answer = try stdin.readByte();
-    if (answer != 'r' and answer != 'c' and answer != 'u') {
-      if (answer != 't') {
-        try Logger.writer.print("Invalid answer, exiting...\n", .{});
-        try Logger.buffered.flush();
-        return std.posix.exit(1);
-      }
-      return try cnn.Tester.load();
-    } else if (answer == 'c') {
-      try Logger.writer.print("Continuing training...\n", .{});
-      const tester = try cnn.Tester.load();
-      trainer = tester.toTrainer();
-    } else if (answer == 'u') {
-      try Logger.writer.print("Unsettingting...\n", .{});
-      const tester = try cnn.Tester.load();
-      trainer = tester.toTrainer();
-      trainer.reset(rng.random());
-    } else {
-      trainer.reset(rng.random());
+fn parseMode(args: []const [:0]const u8) !Mode {
+    var mode: Mode = .evaluate;
+    for (args[1..]) |arg| {
+        if (std.mem.eql(u8, arg, "--train")) {
+            mode = .retrain;
+        } else if (std.mem.eql(u8, arg, "--continue")) {
+            mode = .continue_run;
+        } else if (std.mem.eql(u8, arg, "--test")) {
+            mode = .evaluate;
+        } else {
+            return error.InvalidArgument;
+        }
     }
-  } else {
-    trainer.reset(rng.random());
-  }
-  Logger.writer.print("Training Started ...\n", .{}) catch {};
-  Logger.buffered.flush() catch {};
-
-  var mnist_iterator = try MNISTIterator.init("./datasets/train-images.idx3-ubyte", "./datasets/train-labels.idx1-ubyte", allocator);
-  defer mnist_iterator.free(allocator);
-
-  const verbose = true;
-
-  // inline for (0..8) |i| {
-  //   const equalized = MNIST.getEqualizerWrapped(mnist_iterator);
-  //   trainer.train(equalized, .{
-  //     .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-  //     .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
-  //   }, verbose);
-  // }
-
-  inline for (0..8) |_i| {
-    const i = 7-_i;
-    const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*3));
-    // const mutator_prev = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1});
-    const mutator = MNIST.getMutatorWrapped(random, .{.mutation_chance = 1, .always_all = false});
-    const equalized = MNIST.getEqualizerWrapped(mutator);
-    trainer.train(equalized, .{
-      .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-      .learning_rate = 1,
-    }, verbose);
-  }
-
-  // inline for (0..8) |i| {
-  //   const random = mnist_iterator.randomIterator(rng.random(), @intCast(mnist_iterator.count*2));
-  //   const equalized = MNIST.getEqualizerWrapped(random);
-  //   trainer.train(equalized, .{
-  //     .batch_size = @intCast(mnist_iterator.count/(10*(i+1)*(i+1))),
-  //     .learning_rate = 1 / @exp2(@as(f64, @floatFromInt(i))),
-  //   }, verbose);
-  // }
-
-  const tester = trainer.toTester();
-  try tester.save();
-  return tester;
+    return mode;
 }
 
-var rng = std.Random.DefaultPrng.init(0);
-var gpa: std.heap.GeneralPurposeAllocator(.{}) = .{};
+fn trainModel(io: std.Io, allocator: std.mem.Allocator, mode: Mode, runtime: *FastRuntime) !void {
+    const trainer = try allocator.create(cnn.Trainer);
+    defer allocator.destroy(trainer);
 
-pub fn main() !void {
-  try std.fs.cwd().writeFile(.{
-    .sub_path = std.fmt.comptimePrint("model_{x}.json", .{cnn.cnn_hash}),
-    .data = meta.printLayout(cnn.Tester, .{}),
-  });
-  try Logger.writer.print("Hash: {x}\n", .{cnn.cnn_hash});
+    if (mode == .continue_run) {
+        if (!try cnn.Tester.exists(io)) return error.ModelNotFound;
+        const tester = try allocator.create(cnn.Tester);
+        defer allocator.destroy(tester);
+        try cnn.Tester.loadInto(io, tester);
+        tester.toTrainerInto(trainer);
+    } else {
+        var init_prng = std.Random.DefaultPrng.init(0x3b69_2d7f_4a51_88c1);
+        trainer.reset(init_prng.random());
+    }
 
-  const allocator = gpa.allocator();
-  const tester = try getTester(allocator);
+    var mnist = try MNISTIterator.init(io, "datasets/train-images.idx3-ubyte", "datasets/train-labels.idx1-ubyte", allocator);
+    defer mnist.free(allocator);
+    var prng = std.Random.DefaultPrng.init(0x8f6d_53b1_17a9_c2e5);
 
-  Logger.writer.print("Testing...\n", .{}) catch {};
-  Logger.buffered.flush() catch {};
+    inline for (0..8) |_phase| {
+        const phase = 7 - _phase;
+        const random = mnist.randomIterator(prng.random(), mnist.count * 3);
+        const mutated = MNIST.getMutatorWrapped(random, .{
+            .mutation_chance = 1,
+            .keep_original = true,
+            .always_all = false,
+        });
+        const equalized = MNIST.getEqualizerWrapped(mutated);
+        trainer.train(equalized, .{
+            .batch_size = @intCast(@max(1, @as(u64, mnist.count) / (10 * (phase + 1) * (phase + 1)))),
+            .learning_rate = 1,
+        }, true);
+    }
 
-  var mnist_test_iterator = try MNISTIterator.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
-  defer mnist_test_iterator.free(allocator);
-
-  const results = tester.@"test"(mnist_test_iterator, false);
-  Logger.writer.print(">>Final Accuracy results\n", .{}) catch {};
-  Logger.printTestResults(results.len, results, Logger.writer) catch {};
-  Logger.buffered.flush() catch {};
-
-  // const hybrid_accuracy = tester.hybridTest(rng.random(), mnist_test_iterator, false);
-  // Logger.writer.print(">>Hybrid Accuracy: {d:.2}%\n", .{hybrid_accuracy*100}) catch {};
-  // Logger.buffered.flush() catch {};
+    const tester = try allocator.create(cnn.Tester);
+    defer allocator.destroy(tester);
+    trainer.toTesterInto(tester);
+    try tester.save(io);
+    runtime.model.initFrom(tester);
+    runtime.prepare();
 }
 
+fn testFast(model: *const FastModel, workspace: *FastModel.Workspace, iterator_ro: anytype) [10][10]u32 {
+    var results = [_][10]u32{[_]u32{0} ** 10} ** 10;
+    var iterator = iterator_ro;
+    var scores: [10]f32 = undefined;
+    while (iterator.next()) |next| {
+        const guess = model.predictBytes(workspace, next.image, &scores);
+        results[next.label][guess] += 1;
+    }
+    return results;
+}
+
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    const mode = try parseMode(args);
+
+    const runtime = try init.gpa.create(FastRuntime);
+    defer init.gpa.destroy(runtime);
+
+    switch (mode) {
+        .retrain, .continue_run => try trainModel(io, init.gpa, mode, runtime),
+        .evaluate => {
+            if (!try cnn.Tester.exists(io)) return error.ModelNotFound;
+            try runtime.load(io);
+        },
+    }
+
+    var mnist_test = try MNISTIterator.init(io, "datasets/t10k-images.idx3-ubyte", "datasets/t10k-labels.idx1-ubyte", init.gpa);
+    defer mnist_test.free(init.gpa);
+    const results = testFast(&runtime.model, &runtime.workspace, mnist_test);
+    try Logger.printTestResults(results.len, results);
+}

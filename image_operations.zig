@@ -1,1399 +1,435 @@
 const std = @import("std");
 
 pub fn GetImageMutator(comptime ROWS: u32, comptime COLS: u32) type {
-  return struct {
-    images: [16][ROWS][COLS]u8 = undefined,
-    image_count: u8 = 0,
-    pub const MutationTypes = enum(u8) {
-      TranslateX = 0, // Left / Right
-      TranslateY = 1, // Up / Down
-      Scale = 2, // Zoom / Shrink
-      Rotate = 3, // Clockwise / Counter-Clockwise
-      Sharpen = 4, // Sharpen (2 variants)
-      Distort = 5, // Barrel / Pincushion
-      Filter = 6, // Brightness / Contrast
-      Noise = 7, // Add / Remove Noise
-      Blur = 8, // Gaussian Blur / Box Blur / Motion Blur / Lens Blur
-      BigSharpen = 9, // Sharpen (2 variants) but with a larger kernel
-      BigBlur = 10, // Gaussian Blur / Box Blur but with a larger kernel
-      ScaleXY = 11, // Zoom / Shrink with separate X and Y scale factors
+    if (ROWS < 2 or COLS < 2) @compileError("image mutator requires dimensions >= 2");
+    return struct {
+        pub const max_images = 18;
+        images: [max_images][ROWS][COLS]u8 = undefined,
+        image_count: u8 = 0,
+
+        pub const MutationType = enum(u8) {
+            translate,
+            rotate,
+            scale,
+            anisotropic_scale,
+            shear,
+            affine_combo,
+            perspective,
+            radial_distort,
+            wave_distort,
+            elastic_distort,
+            blur,
+            motion_blur,
+            sharpen,
+            dilate,
+            erode,
+            intensity,
+            noise,
+            cutout,
+        };
+
+        const mutation_count = @typeInfo(MutationType).@"enum".fields.len;
+
+        pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random, comptime all_mutations: bool) void {
+            self.image_count = 0;
+            var kinds: [mutation_count]MutationType = undefined;
+            inline for (0..mutation_count) |i| kinds[i] = @enumFromInt(i);
+            rng.shuffle(MutationType, &kinds);
+
+            const count: usize = if (all_mutations)
+                mutation_count
+            else
+                rng.intRangeAtMost(usize, 3, 6);
+            for (kinds[0..count]) |kind| self.applyMutation(image, kind, rng);
+        }
+
+        fn setImage(self: *@This(), image: [ROWS][COLS]u8) void {
+            if (self.image_count == max_images) return;
+            self.images[self.image_count] = image;
+            self.image_count += 1;
+        }
+
+        fn signed(rng: std.Random, magnitude: f32) f32 {
+            return (rng.float(f32) * 2.0 - 1.0) * magnitude;
+        }
+
+        fn applyMutation(self: *@This(), image: [ROWS][COLS]u8, kind: MutationType, rng: std.Random) void {
+            switch (kind) {
+                .translate => self.setImage(warpAffine(image, .{
+                    .tx = signed(rng, @as(f32, @floatFromInt(COLS)) * 0.16),
+                    .ty = signed(rng, @as(f32, @floatFromInt(ROWS)) * 0.16),
+                })),
+                .rotate => self.setImage(warpAffine(image, .{
+                    .angle = signed(rng, 0.32),
+                    .pivot_x = 0.42 + rng.float(f32) * 0.16,
+                    .pivot_y = 0.42 + rng.float(f32) * 0.16,
+                })),
+                .scale => {
+                    const s = 0.78 + rng.float(f32) * 0.48;
+                    self.setImage(warpAffine(image, .{ .sx = s, .sy = s }));
+                },
+                .anisotropic_scale => self.setImage(warpAffine(image, .{
+                    .sx = 0.78 + rng.float(f32) * 0.48,
+                    .sy = 0.78 + rng.float(f32) * 0.48,
+                })),
+                .shear => self.setImage(warpAffine(image, .{
+                    .shear_x = signed(rng, 0.25),
+                    .shear_y = signed(rng, 0.16),
+                })),
+                .affine_combo => self.setImage(warpAffine(image, .{
+                    .tx = signed(rng, @as(f32, @floatFromInt(COLS)) * 0.10),
+                    .ty = signed(rng, @as(f32, @floatFromInt(ROWS)) * 0.10),
+                    .angle = signed(rng, 0.22),
+                    .sx = 0.86 + rng.float(f32) * 0.30,
+                    .sy = 0.86 + rng.float(f32) * 0.30,
+                    .shear_x = signed(rng, 0.12),
+                    .shear_y = signed(rng, 0.08),
+                    .pivot_x = 0.44 + rng.float(f32) * 0.12,
+                    .pivot_y = 0.44 + rng.float(f32) * 0.12,
+                })),
+                .perspective => self.setImage(warpPerspective(image, signed(rng, 0.16), signed(rng, 0.16), signed(rng, 0.10))),
+                .radial_distort => self.setImage(warpRadial(image, signed(rng, 0.42))),
+                .wave_distort => self.setImage(warpWave(image, rng)),
+                .elastic_distort => self.setImage(warpElastic(image, rng)),
+                .blur => self.setImage(gaussianBlur(image, if (rng.boolean()) 1 else 2)),
+                .motion_blur => self.setImage(motionBlur(image, rng)),
+                .sharpen => self.setImage(sharpen(image, 0.55 + rng.float(f32) * 0.75)),
+                .dilate => self.setImage(morphology(image, true)),
+                .erode => self.setImage(morphology(image, false)),
+                .intensity => self.setImage(adjustIntensity(image, rng)),
+                .noise => self.setImage(addNoise(image, rng)),
+                .cutout => self.setImage(cutout(image, rng)),
+            }
+        }
+
+        const Affine = struct {
+            tx: f32 = 0,
+            ty: f32 = 0,
+            angle: f32 = 0,
+            sx: f32 = 1,
+            sy: f32 = 1,
+            shear_x: f32 = 0,
+            shear_y: f32 = 0,
+            pivot_x: f32 = 0.5,
+            pivot_y: f32 = 0.5,
+        };
+
+        fn warpAffine(image: [ROWS][COLS]u8, p: Affine) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            const px = p.pivot_x * @as(f32, @floatFromInt(COLS - 1));
+            const py = p.pivot_y * @as(f32, @floatFromInt(ROWS - 1));
+            const c = @cos(p.angle);
+            const s = @sin(p.angle);
+
+            // Forward matrix: rotation * shear * scale. Invert once, then sample source.
+            const a00 = c * p.sx - s * p.shear_y * p.sx;
+            const a01 = c * p.shear_x * p.sy - s * p.sy;
+            const a10 = s * p.sx + c * p.shear_y * p.sx;
+            const a11 = s * p.shear_x * p.sy + c * p.sy;
+            const det = a00 * a11 - a01 * a10;
+            if (@abs(det) < 1e-6) return image;
+            const inv_det = 1.0 / det;
+            const inv00 = a11 * inv_det;
+            const inv01 = -a01 * inv_det;
+            const inv10 = -a10 * inv_det;
+            const inv11 = a00 * inv_det;
+
+            for (0..ROWS) |y| {
+                const oy = @as(f32, @floatFromInt(y)) - py - p.ty;
+                for (0..COLS) |x| {
+                    const ox = @as(f32, @floatFromInt(x)) - px - p.tx;
+                    const sx = inv00 * ox + inv01 * oy + px;
+                    const sy = inv10 * ox + inv11 * oy + py;
+                    out[y][x] = sampleBilinear(image, sy, sx);
+                }
+            }
+            return out;
+        }
+
+        fn warpPerspective(image: [ROWS][COLS]u8, px: f32, py: f32, skew: f32) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            const cx = @as(f32, @floatFromInt(COLS - 1)) * 0.5;
+            const cy = @as(f32, @floatFromInt(ROWS - 1)) * 0.5;
+            const inv_cx = if (cx == 0) 0 else 1.0 / cx;
+            const inv_cy = if (cy == 0) 0 else 1.0 / cy;
+            for (0..ROWS) |y| {
+                const yy = @as(f32, @floatFromInt(y)) - cy;
+                for (0..COLS) |x| {
+                    const xx = @as(f32, @floatFromInt(x)) - cx;
+                    const nx = xx * inv_cx;
+                    const ny = yy * inv_cy;
+                    var denom = 1.0 + px * nx + py * ny;
+                    if (@abs(denom) < 0.35) denom = if (denom < 0) -0.35 else 0.35;
+                    const sx = (xx + skew * yy) / denom + cx;
+                    const sy = yy / denom + cy;
+                    out[y][x] = sampleBilinear(image, sy, sx);
+                }
+            }
+            return out;
+        }
+
+        fn warpRadial(image: [ROWS][COLS]u8, strength: f32) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            const cx = @as(f32, @floatFromInt(COLS - 1)) * 0.5;
+            const cy = @as(f32, @floatFromInt(ROWS - 1)) * 0.5;
+            const radius = @max(cx, cy);
+            for (0..ROWS) |y| {
+                const dy = (@as(f32, @floatFromInt(y)) - cy) / radius;
+                for (0..COLS) |x| {
+                    const dx = (@as(f32, @floatFromInt(x)) - cx) / radius;
+                    const r2 = dx * dx + dy * dy;
+                    const factor = 1.0 + strength * r2;
+                    out[y][x] = sampleBilinear(image, cy + dy * factor * radius, cx + dx * factor * radius);
+                }
+            }
+            return out;
+        }
+
+        fn warpWave(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            const amp_x = 0.4 + rng.float(f32) * 1.6;
+            const amp_y = 0.4 + rng.float(f32) * 1.3;
+            const freq_x = 0.14 + rng.float(f32) * 0.20;
+            const freq_y = 0.14 + rng.float(f32) * 0.20;
+            const phase_x = rng.float(f32) * 6.2831855;
+            const phase_y = rng.float(f32) * 6.2831855;
+            for (0..ROWS) |y| {
+                const yf = @as(f32, @floatFromInt(y));
+                for (0..COLS) |x| {
+                    const xf = @as(f32, @floatFromInt(x));
+                    const sx = xf + amp_x * @sin(freq_y * yf + phase_x);
+                    const sy = yf + amp_y * @sin(freq_x * xf + phase_y);
+                    out[y][x] = sampleBilinear(image, sy, sx);
+                }
+            }
+            return out;
+        }
+
+        fn warpElastic(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            const grid_size = 4;
+            var dx: [grid_size][grid_size]f32 = undefined;
+            var dy: [grid_size][grid_size]f32 = undefined;
+            const amplitude = 0.65 + rng.float(f32) * 1.35;
+            for (0..grid_size) |gy| {
+                for (0..grid_size) |gx| {
+                    dx[gy][gx] = signed(rng, amplitude);
+                    dy[gy][gx] = signed(rng, amplitude);
+                }
+            }
+
+            var out = zeroImage();
+            const grid_max: f32 = @floatFromInt(grid_size - 1);
+            const inv_w: f32 = 1.0 / @as(f32, @floatFromInt(COLS - 1));
+            const inv_h: f32 = 1.0 / @as(f32, @floatFromInt(ROWS - 1));
+            for (0..ROWS) |y| {
+                const gy = @as(f32, @floatFromInt(y)) * inv_h * grid_max;
+                const gy0: usize = @min(@as(usize, @intFromFloat(@floor(gy))), grid_size - 2);
+                const gy1 = gy0 + 1;
+                const fy = gy - @as(f32, @floatFromInt(gy0));
+                for (0..COLS) |x| {
+                    const gx = @as(f32, @floatFromInt(x)) * inv_w * grid_max;
+                    const gx0: usize = @min(@as(usize, @intFromFloat(@floor(gx))), grid_size - 2);
+                    const gx1 = gx0 + 1;
+                    const fx = gx - @as(f32, @floatFromInt(gx0));
+
+                    const x0 = dx[gy0][gx0] + (dx[gy0][gx1] - dx[gy0][gx0]) * fx;
+                    const x1 = dx[gy1][gx0] + (dx[gy1][gx1] - dx[gy1][gx0]) * fx;
+                    const y0 = dy[gy0][gx0] + (dy[gy0][gx1] - dy[gy0][gx0]) * fx;
+                    const y1 = dy[gy1][gx0] + (dy[gy1][gx1] - dy[gy1][gx0]) * fx;
+                    const sx = @as(f32, @floatFromInt(x)) + x0 + (x1 - x0) * fy;
+                    const sy = @as(f32, @floatFromInt(y)) + y0 + (y1 - y0) * fy;
+                    out[y][x] = sampleBilinear(image, sy, sx);
+                }
+            }
+            return out;
+        }
+
+        fn gaussianBlur(image: [ROWS][COLS]u8, passes: u2) [ROWS][COLS]u8 {
+            var current = image;
+            var pass: u2 = 0;
+            while (pass < passes) : (pass += 1) {
+                var temp = zeroImage();
+                var out = zeroImage();
+                for (0..ROWS) |y| {
+                    for (0..COLS) |x| {
+                        const left = if (x == 0) imageAt(current, y, x) else imageAt(current, y, x - 1);
+                        const center = imageAt(current, y, x);
+                        const right = if (x + 1 == COLS) center else imageAt(current, y, x + 1);
+                        temp[y][x] = @intCast((left + 2 * center + right + 2) / 4);
+                    }
+                }
+                for (0..ROWS) |y| {
+                    for (0..COLS) |x| {
+                        const top = if (y == 0) imageAt(temp, y, x) else imageAt(temp, y - 1, x);
+                        const center = imageAt(temp, y, x);
+                        const bottom = if (y + 1 == ROWS) center else imageAt(temp, y + 1, x);
+                        out[y][x] = @intCast((top + 2 * center + bottom + 2) / 4);
+                    }
+                }
+                current = out;
+            }
+            return current;
+        }
+
+        fn motionBlur(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            const dir = rng.intRangeLessThan(u8, 0, 4);
+            const radius: isize = if (rng.boolean()) 1 else 2;
+            for (0..ROWS) |y| {
+                for (0..COLS) |x| {
+                    var sum: u32 = 0;
+                    var count: u32 = 0;
+                    var d: isize = -radius;
+                    while (d <= radius) : (d += 1) {
+                        const dx: isize = switch (dir) {
+                            0 => d,
+                            1 => 0,
+                            2 => d,
+                            else => d,
+                        };
+                        const dy: isize = switch (dir) {
+                            0 => 0,
+                            1 => d,
+                            2 => d,
+                            else => -d,
+                        };
+                        const xx = @as(isize, @intCast(x)) + dx;
+                        const yy = @as(isize, @intCast(y)) + dy;
+                        if (xx >= 0 and yy >= 0 and xx < COLS and yy < ROWS) {
+                            sum += image[@intCast(yy)][@intCast(xx)];
+                            count += 1;
+                        }
+                    }
+                    out[y][x] = @intCast((sum + count / 2) / count);
+                }
+            }
+            return out;
+        }
+
+        fn sharpen(image: [ROWS][COLS]u8, amount: f32) [ROWS][COLS]u8 {
+            const blurred = gaussianBlur(image, 1);
+            var out = image;
+            for (0..ROWS) |y| for (0..COLS) |x| {
+                const value = @as(f32, @floatFromInt(image[y][x]));
+                const blur = @as(f32, @floatFromInt(blurred[y][x]));
+                out[y][x] = toU8(value + amount * (value - blur));
+            };
+            return out;
+        }
+
+        fn morphology(image: [ROWS][COLS]u8, comptime dilate: bool) [ROWS][COLS]u8 {
+            var out = zeroImage();
+            for (0..ROWS) |y| {
+                for (0..COLS) |x| {
+                    var best: u8 = if (dilate) 0 else 255;
+                    inline for (0..3) |ky| inline for (0..3) |kx| {
+                        const yy = @as(isize, @intCast(y)) + @as(isize, @intCast(ky)) - 1;
+                        const xx = @as(isize, @intCast(x)) + @as(isize, @intCast(kx)) - 1;
+                        if (yy >= 0 and xx >= 0 and yy < ROWS and xx < COLS) {
+                            const value = image[@intCast(yy)][@intCast(xx)];
+                            best = if (dilate) @max(best, value) else @min(best, value);
+                        } else if (!dilate) {
+                            best = 0;
+                        }
+                    };
+                    out[y][x] = best;
+                }
+            }
+            return out;
+        }
+
+        fn adjustIntensity(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            var out = image;
+            const contrast = 0.72 + rng.float(f32) * 0.65;
+            const gamma = 0.72 + rng.float(f32) * 0.65;
+            const brightness = signed(rng, 24.0);
+            const inv_gamma = 1.0 / gamma;
+            for (0..ROWS) |y| for (0..COLS) |x| {
+                var value = (@as(f32, @floatFromInt(image[y][x])) - 127.5) * contrast + 127.5 + brightness;
+                value = @min(255.0, @max(0.0, value)) / 255.0;
+                out[y][x] = toU8(255.0 * std.math.pow(f32, value, inv_gamma));
+            };
+            return out;
+        }
+
+        fn addNoise(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            var out = image;
+            const sigma = 5.0 + rng.float(f32) * 22.0;
+            for (0..ROWS) |y| for (0..COLS) |x| {
+                // Four uniforms approximate a centered normal cheaply enough for augmentation.
+                const n = (rng.float(f32) + rng.float(f32) + rng.float(f32) + rng.float(f32) - 2.0) * sigma;
+                out[y][x] = toU8(@as(f32, @floatFromInt(image[y][x])) + n);
+            };
+            return out;
+        }
+
+        fn cutout(image: [ROWS][COLS]u8, rng: std.Random) [ROWS][COLS]u8 {
+            var out = image;
+            const max_w = @max(@as(u32, 2), COLS / 5);
+            const max_h = @max(@as(u32, 2), ROWS / 5);
+            const w = rng.intRangeAtMost(u32, 2, max_w);
+            const h = rng.intRangeAtMost(u32, 2, max_h);
+            const x0 = rng.intRangeAtMost(u32, 0, COLS - w);
+            const y0 = rng.intRangeAtMost(u32, 0, ROWS - h);
+            for (y0..y0 + h) |y| @memset(out[y][x0 .. x0 + w], 0);
+            return out;
+        }
+
+        fn sampleBilinear(image: [ROWS][COLS]u8, y: f32, x: f32) u8 {
+            if (!(x >= 0 and y >= 0) or x > @as(f32, @floatFromInt(COLS - 1)) or y > @as(f32, @floatFromInt(ROWS - 1))) return 0;
+            const x0: usize = @intFromFloat(@floor(x));
+            const y0: usize = @intFromFloat(@floor(y));
+            const x1 = @min(x0 + 1, COLS - 1);
+            const y1 = @min(y0 + 1, ROWS - 1);
+            const fx = x - @as(f32, @floatFromInt(x0));
+            const fy = y - @as(f32, @floatFromInt(y0));
+            const a = @as(f32, @floatFromInt(image[y0][x0]));
+            const b = @as(f32, @floatFromInt(image[y0][x1]));
+            const c = @as(f32, @floatFromInt(image[y1][x0]));
+            const d = @as(f32, @floatFromInt(image[y1][x1]));
+            return toU8((a + (b - a) * fx) + ((c + (d - c) * fx) - (a + (b - a) * fx)) * fy);
+        }
+
+        fn imageAt(image: [ROWS][COLS]u8, y: usize, x: usize) u32 {
+            return image[y][x];
+        }
+
+        fn toU8(value: f32) u8 {
+            return @intFromFloat(@round(@min(255.0, @max(0.0, value))));
+        }
+
+        fn zeroImage() [ROWS][COLS]u8 {
+            return [_][COLS]u8{[_]u8{0} ** COLS} ** ROWS;
+        }
     };
-
-    const MutationsArrayLen = std.meta.fields(MutationTypes).len;
-    const MutationsIntType = std.meta.Int(.unsigned, MutationsArrayLen);
-
-    pub fn randomlyMutate(self: *@This(), image: [ROWS][COLS]u8, rng: std.Random, comptime all_mutations: bool) void {
-      @setEvalBranchQuota(1000_000);
-      var array: [MutationsArrayLen]?MutationTypes = undefined;
-
-      if (all_mutations) {
-        inline for (0..MutationsArrayLen) |i| {
-          array[i] = @enumFromInt(i);
-        }
-      } else {
-        const random_bits = rng.int(MutationsIntType);
-
-        inline for (0..MutationsArrayLen) |i| {
-          if (random_bits & (1 << i) == 1 << i) {
-            array[i] = @enumFromInt(i);
-          } else {
-            array[i] = null;
-          }
-        }
-      }
-
-      rng.shuffle(?MutationTypes, &array);
-
-      inline for (array) |mutation_type_| {
-        if (mutation_type_) |mutation_type| self.applyMutation(image, mutation_type, rng);
-      }
-    }
-
-    fn setImage(self: *@This(), image: [ROWS][COLS]u8) void {
-      self.images[self.image_count] = image;
-      self.image_count += 1;
-    }
-
-    fn applyMutation(self: *@This(), image: [ROWS][COLS]u8, mutation_type: MutationTypes, rng: std.Random) void {
-      @setEvalBranchQuota(1000_000);
-      switch (mutation_type) {
-        .TranslateX => {
-          self.setImage(applyTranslateX(image, rng.intRangeAtMost(u32, 0, COLS/4), if (rng.boolean()) .positive else .negative));
-        },
-        .TranslateY => {
-          self.setImage(applyTranslateY(image, rng.intRangeAtMost(u32, 0, ROWS/4), if (rng.boolean()) .positive else .negative));
-        },
-        .Scale => {
-          self.setImage(applyScale(image, rng.float(f32) * 0.8 - 0.5, rng.float(f32), rng.float(f32)));
-        },
-        .Rotate => {
-          self.setImage(applyRotate(image, (rng.float(f32) - 0.5) * std.math.pi/2.0, rng.float(f32)/2.0 + 1.0/4.0, rng.float(f32)/2.0 + 1.0/4.0));
-        },
-        .Sharpen => {
-          switch (rng.int(u1)) {
-            0 => { // Sharpen v1
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
-                .{ 0, -1,  0},
-                .{-1,  5, -1},
-                .{ 0, -1,  0},
-              });
-            },
-            1 => { // Sharpen v2
-              self.automaticallyApplyConvolution(rng, image, [3][3]f32{
-                .{-1, -1, -1},
-                .{-1,  9, -1},
-                .{-1, -1, -1},
-              });
-            },
-          }
-        },
-        .Distort => {
-          var strength = rng.float(f32) - 0.5;
-          if (@abs(strength) < 0.01) strength = std.math.sign(strength) * 0.01;
-          if (strength > 0) strength *= 2.0;
-          self.setImage(applyBarrelPincushionDistort(image, strength));
-        },
-        .Filter => {
-          self.setImage(switch (rng.intRangeLessThan(u2, 0, 3)) {
-            0 => adjustBrightness(image, rng.intRangeAtMost(u8, 0, 256 / 4), if (rng.boolean()) .positive else .negative), // Brightness
-            1 => adjustContrast(image, rng.float(f32) * 255, rng.float(f32) * 2 + 0.1), // Contrast
-            2 => adjustGamma(image, rng.float(f32) * 1.8 + 0.1), // Gamma
-            else => unreachable,
-          });
-        },
-        .Noise => {
-          self.setImage(switch (rng.int(u1)) {
-            0 => addNoiseGaussian(rng, image, rng.float(f32) * 128),
-            1 => addNoiseSaltAndPepper(rng, image, rng.float(f32) * 0.50),
-          });
-        },
-        .Blur => {
-          switch (rng.int(u2)) {
-            0 => { // Gaussian Blur
-              self.applySapetableConvolution(rng, image, [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0}, [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0});
-            },
-            1 => { // Box Blur
-              self.applySapetableConvolution(rng, image, [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0}, [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0});
-            },
-            2 => { // Motion Blur
-              switch (rng.enumValue(EdgeBehaviour)) {
-                inline .repeat, .zero, .max => |eb| {
-                  self.setImage(switch (rng.int(u1)) {
-                    0 => applyRowConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, eb), // Horizontal
-                    1 => applyColumnConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, eb), // Vertical
-                  });
-                }
-              }
-            },
-            3 => { // Lens Blur
-              self.automaticallyApplyConvolution(rng, image, [4][4]f32{
-                .{0,        1.0/12.0, 1.0/12.0,        0},
-                .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
-                .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
-                .{0,        1.0/12.0, 1.0/12.0,        0}
-              });
-            },
-          }
-        },
-        .BigSharpen => {
-          switch (rng.int(u2)) {
-            0 => { // Sharpen v1
-              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
-                .{ 0,  0, -1,  0,  0},
-                .{ 0,  0, -1,  0,  0},
-                .{-1, -1,  9, -1, -1},
-                .{ 0,  0, -1,  0,  0},
-                .{ 0,  0, -1,  0,  0},
-              });
-            },
-            1 => { // Sharpen v2
-              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
-                .{-1, -1, -1, -1, -1},
-                .{-1, -1, -1, -1, -1},
-                .{-1, -1, 25, -1, -1},
-                .{-1, -1, -1, -1, -1},
-                .{-1, -1, -1, -1, -1},
-              });
-            },
-            2 => { // Sharpen v3
-              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
-                .{ 0,  0, -1,  0,  0},
-                .{ 0, -1, -1, -1,  0},
-                .{-1, -1,  9, -1, -1},
-                .{ 0, -1, -1, -1,  0},
-                .{ 0,  0, -1,  0,  0},
-              });
-            },
-            3 => { // Sharpen v4
-              self.automaticallyApplyConvolution(rng, image, [5][5]f32{
-                .{ 0, -1, -1, -1,  0},
-                .{-1, -1, -1, -1, -1},
-                .{-1, -1, 21, -1, -1},
-                .{-1, -1, -1, -1, -1},
-                .{ 0, -1, -1, -1,  0},
-              });
-            },
-          }
-        },
-        .BigBlur => {
-          switch (rng.int(u1)) {
-            0 => { // Gaussian Blur 5*5
-              self.applySapetableConvolution(rng, image, [5]f32{1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0}, [5]f32{1.0/16.0, 4.0/16.0, 6.0/16.0, 4.0/16.0, 1.0/16.0});
-            },
-            1 => { // Box Blur 5*5
-              self.applySapetableConvolution(rng, image, [5]f32{1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0}, [5]f32{1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0, 1.0/5.0});
-            },
-          }
-        },
-        .ScaleXY => {
-          self.setImage(applyScaleXY(image, rng.float(f32) * 0.6 - 0.35, rng.float(f32) * 0.6 - 0.35, rng.float(f32), rng.float(f32)));
-        },
-      }
-    }
-
-    // A helper function to translate an image vertically.
-    // Areas outside the translated image within the output frame will be filled with black.
-    fn applyTranslateX(image: [ROWS][COLS]u8, delta_y: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var output_image: [ROWS][COLS]u8 = undefined;
-      switch (direction) {
-        inline .positive, .negative => |comptime_direction| {
-          for (0..ROWS) |r_out| {
-            for (0..COLS) |c_out| {
-              if ((comptime_direction == .positive and c_out < delta_y) or (comptime_direction == .negative and c_out >= COLS - delta_y)) {
-                output_image[r_out][c_out] = 0; // Black
-              } else {
-                output_image[r_out][c_out] = image[r_out][if (comptime_direction == .positive) c_out - delta_y else c_out + delta_y];
-              }
-            }
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function to translate an image horizontally.
-    // Areas outside the translated image within the output frame will be filled with black.
-    fn applyTranslateY(image: [ROWS][COLS]u8, delta_x: u32, direction: enum {positive, negative}) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var output_image: [ROWS][COLS]u8 = undefined;
-      switch (direction) {
-        inline .positive, .negative => |comptime_direction| {
-          for (0..ROWS) |r_out| {
-            for (0..COLS) |c_out| {
-              if ((comptime_direction == .positive and r_out < delta_x) or (comptime_direction == .negative and r_out >= ROWS - delta_x)) {
-                output_image[r_out][c_out] = 0; // Black
-              } else {
-                output_image[r_out][c_out] = image[if (comptime_direction == .positive) r_out - delta_x else r_out + delta_x][c_out];
-              }
-            }
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function to scale (resize) an image.
-    // This is a geometric transformation that requires resampling.
-    fn applyScale(image: [ROWS][COLS]u8, scale_factor: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
-      return applyScaleXY(image, scale_factor, scale_factor, position_x, position_y);
-    }
-
-    // A helper function to scale (resize) an image with separate X and Y scale factors.
-    // This is a geometric transformation that requires resampling.
-    fn applyScaleXY(image: [ROWS][COLS]u8, scale_factor_x: f32, scale_factor_y: f32, position_x: f32, position_y: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      std.debug.assert(0 <= position_x and position_x <= 1);
-      std.debug.assert(0 <= position_y and position_y <= 1);
-
-      const scaled_rows = @as(f32, ROWS) * scale_factor_y;
-      const scaled_cols = @as(f32, COLS) * scale_factor_x;
-
-      const max_crop_top = scaled_rows - @as(f32, ROWS);
-      const max_crop_left = scaled_cols - @as(f32, COLS);
-
-      const crop_top_scaled = position_y * max_crop_top;
-      const crop_left_scaled = position_x * max_crop_left;
-
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r_out| {
-        for (0..COLS) |c_out| {
-          const r_scaled = @as(f32, @floatFromInt(r_out)) + crop_top_scaled;
-          const c_scaled = @as(f32, @floatFromInt(c_out)) + crop_left_scaled;
-
-          const r_in = r_scaled / scale_factor_y;
-          const c_in = c_scaled / scale_factor_x;
-
-          if (r_in >= 0 and r_in < @as(f32, ROWS) and c_in >= 0 and c_in < @as(f32, COLS)) {
-            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
-          } else {
-            output_image[r_out][c_out] = 0;
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function to rotate an image around a specified pivot.
-    // Areas outside the rotated image within the output frame will be filled with black.
-    fn applyRotate(image: [ROWS][COLS]u8, angle_radians: f32, pivot_x_percent: f32, pivot_y_percent: f32) [ROWS][COLS]u8 {
-      const pivot_x = @as(f32, COLS - 1) * pivot_x_percent;
-      const pivot_y = @as(f32, ROWS - 1) * pivot_y_percent;
-      @setEvalBranchQuota(1000_000);
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      const cos_a = @cos(angle_radians);
-      const sin_a = @sin(angle_radians);
-
-      for (0..ROWS) |r_out| {
-        for (0..COLS) |c_out| {
-          const r_out_translated = @as(f32, @floatFromInt(r_out)) - pivot_y;
-          const c_out_translated = @as(f32, @floatFromInt(c_out)) - pivot_x;
-
-          const r_in = r_out_translated * cos_a - c_out_translated * sin_a + pivot_y;
-          const c_in = r_out_translated * sin_a + c_out_translated * cos_a + pivot_x;
-
-          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
-          } else {
-            output_image[r_out][c_out] = 0;
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function to apply barrel distortion to an image.
-    // Areas outside the distorted image within the output frame will be filled with black.
-    // positive strength values increase barrel distortion.
-    // negative strength values increase pincushion distortion.
-    // 0 is no distortion.
-    fn applyBarrelPincushionDistort(image: [ROWS][COLS]u8, strength: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      if (strength == 0) return image;
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      const center_x = @as(f32, COLS) / 2;
-      const center_y = @as(f32, ROWS) / 2;
-      const max_radius = std.math.sqrt(center_x * center_x + center_y * center_y);
-
-      for (0..ROWS) |r_out| {
-        for (0..COLS) |c_out| {
-          const x_out = @as(f32, @floatFromInt(c_out)) - center_x;
-          const y_out = @as(f32, @floatFromInt(r_out)) - center_y;
-          const dist = std.math.sqrt(x_out * x_out + y_out * y_out);
-          const distortion_factor = strength * std.math.pow(f32, dist / max_radius, 2.0);
-
-          // This is an approximation; more accurate inverse models exist.
-          const r_in_distorted = dist * (1.0 + distortion_factor);
-
-          // Calculate the angle of the pixel relative to the center
-          const angle = if (dist == 0.0) 0.0 else std.math.atan2(y_out, x_out);
-
-          // Cartesian coordinates in the original image relative to the center
-          const x_in = r_in_distorted * std.math.cos(angle);
-          const y_in = r_in_distorted * std.math.sin(angle);
-
-          // Translate back to the original image coordinate system
-          const c_in = x_in + center_x;
-          const r_in = y_in + center_y;
-
-          if (r_in >= 0.0 and r_in < @as(f32, ROWS) and c_in >= 0.0 and c_in < @as(f32, COLS)) {
-            output_image[r_out][c_out] = interpolateBilinear(image, r_in, c_in);
-          } else {
-            output_image[r_out][c_out] = 0; // Black
-          }
-        }
-      }
-      return output_image;
-    }
-
-    // Helper function for bilinear interpolation.
-    // Estimates the pixel value at fractional coordinates in the input image.
-    // Handles boundary conditions by clamping to the nearest valid pixel.
-    fn interpolateBilinear(image: [ROWS][COLS]u8, r: f32, c: f32) u8 {
-      @setEvalBranchQuota(1000_000);
-      const clamped_r = std.math.clamp(r, 0.0, @as(f32, ROWS - 1));
-      const clamped_c = std.math.clamp(c, 0.0, @as(f32, COLS - 1));
-
-      const r_base: usize = @intFromFloat(clamped_r);
-      const c_base: usize = @intFromFloat(clamped_c);
-
-      const dr = clamped_r - @trunc(clamped_r);
-      const dc = clamped_c - @trunc(clamped_c);
-
-      const R1: usize = r_base;
-      const R2: usize = @min(ROWS - 1, r_base + 1);
-      const C1: usize = c_base;
-      const C2: usize = @min(COLS - 1, c_base + 1);
-
-      // Perform bilinear interpolation
-      // Interpolate horizontally first
-      const interpolated_top = (1.0 - dc) * @as(f32, @floatFromInt(image[R1][C1])) + dc * @as(f32, @floatFromInt(image[R1][C2]));
-      const interpolated_bottom = (1.0 - dc) * @as(f32, @floatFromInt(image[R2][C1])) + dc * @as(f32, @floatFromInt(image[R2][C2]));
-
-      // Then interpolate vertically
-      const interpolated_value = (1.0 - dr) * interpolated_top + dr * interpolated_bottom;
-
-      return @intFromFloat(@round(std.math.clamp(interpolated_value, 0.0, 255.0)));
-    }
-
-    // A helper function to adjust the brightness of an image.
-    // This is a per-pixel operation.
-    fn adjustBrightness(image: [ROWS][COLS]u8, delta: u8, direction: enum{positive, negative}) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var retval: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          retval[r][c] = switch (direction) {
-            .positive => image[r][c] +| delta,
-            .negative => image[r][c] -| delta,
-          };
-        }
-      }
-
-      return retval;
-    }
-
-    // A helper function to adjust the contrast of an image.
-    // This is a per-pixel operation, often centered around the middle gray value (128 for u8).
-    fn adjustContrast(image: [ROWS][COLS]u8, pivot: f32, factor: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var retval: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          const adjusted_pixel = (@as(f32, @floatFromInt(image[r][c])) - pivot) * factor + pivot;
-          retval[r][c] = @intFromFloat(std.math.clamp(adjusted_pixel, 0, 255));
-        }
-      }
-      
-      return retval;
-    }
-
-    // A helper function to adjust the gamma level of an image.
-    // This is a non-linear per-pixel operation.
-    // Values < 1 lighten the image, values > 1 darken the image. Should be > 0.
-    fn adjustGamma(image: [ROWS][COLS]u8, gamma: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var gamma_lookup_table: [256]u8 = undefined;
-      inline for (0..256) |i| {
-        const corrected_value = std.math.pow(f32, @as(f32, i) / 255, gamma);
-        gamma_lookup_table[i] = @intFromFloat(std.math.clamp(corrected_value * 255, 0, 255));
-      }
-
-      var retval: [ROWS][COLS]u8 = undefined;
-
-      // Iterate through each pixel of the image and apply the gamma correction
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          retval[r][c] = gamma_lookup_table[image[r][c]];
-        }
-      }
-      
-      return retval;
-    }
-
-    // A helper function for adding gaussian noise to an image.
-    // Takes the image by value and returns a new image with Gaussian noise added.
-    fn addNoiseGaussian(rng: std.Random, image: [ROWS][COLS]u8, std_dev: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          const noised_value = @as(f32, @floatFromInt(image[r][c])) + rng.floatNorm(f32) * std_dev;
-          output_image[r][c] = @intFromFloat(std.math.clamp(noised_value, 0, 255));
-        }
-      }
-      return output_image;
-    }
-
-    // A helper function for adding salt-and-pepper noise to an image.
-    // Takes the image by value and returns a new image with salt-and-pepper noise added.
-    fn addNoiseSaltAndPepper(rng: std.Random, image: [ROWS][COLS]u8, probability: f32) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          if (rng.float(f32) < probability) {
-            if (rng.boolean()) {
-              output_image[r][c] = 0;
-            } else {
-              output_image[r][c] = 255;
-            }
-          } else {
-            output_image[r][c] = image[r][c];
-          }
-        }
-      }
-      return output_image;
-    }
-
-    const EdgeBehaviour = enum{repeat, zero, max};
-
-    // Helper function for 2D convolution
-    // Does not apply any normalization, clamps the result instead
-    fn applyConvolution(image: [ROWS][COLS]u8, kernel: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      const kernel_rows = kernel.len;
-      const kernel_cols = kernel[0].len;
-      const row_offset = kernel_rows / 2;
-      const col_offset = kernel_cols / 2;
-
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          var sum: f32 = 0.0;
-          inline for (0..kernel_rows) |kr| {
-            inline for (0..kernel_cols) |kc| {
-              if (r + kr < row_offset or c + kc < col_offset or r + kr >= ROWS + row_offset or c + kc >= COLS + col_offset) {
-                switch (edge_behaviour) {
-                  .repeat => {
-                    const eff_r = if (r + kr < row_offset) 0 else if (r + kr >= ROWS + row_offset) ROWS - 1 else r + kr - row_offset;
-                    const eff_c = if (c + kc < col_offset) 0 else if (c + kc >= COLS + col_offset) COLS - 1 else c + kc - col_offset;
-                    sum += @as(f32, @floatFromInt(image[eff_r][eff_c])) * kernel[kr][kc];
-                  },
-                  .zero => {
-                    // Skip
-                  },
-                  .max => {
-                    sum += 255 * kernel[kr][kc];
-                  },
-                }
-              } else {
-                sum += @as(f32, @floatFromInt(image[r + kr - row_offset][c + kc - col_offset])) * kernel[kr][kc];
-              }
-            }
-          }
-          output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
-        }
-      }
-      return output_image;
-    }
-
-    // Helper function for 2D convolution
-    // Sets the images automatically
-    fn automaticallyApplyConvolution(self: *@This(), rng: std.Random, image: [ROWS][COLS]u8, kernel: anytype) void {
-      @setEvalBranchQuota(1000_000);
-      switch (rng.enumValue(EdgeBehaviour)) {
-        inline .repeat, .zero, .max => |eb| self.setImage(applyConvolution(image, kernel, eb)),
-      }
-    }
-
-    // Helper function for row-wise 1D convolution (for separable kernels)
-    // Takes the image by value and returns a new image.
-    fn applyRowConvolution(image: [ROWS][COLS]u8, kernel_r: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      const kernel_len = kernel_r.len;
-      const col_offset = kernel_len / 2;
-
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          var sum: f32 = 0.0;
-          inline for (0..kernel_len) |kc| {
-            if (c + kc < col_offset or c + kc >= COLS + col_offset) {
-              switch (edge_behaviour) {
-                .repeat => {
-                  sum += @as(f32, @floatFromInt(image[r][if (c + kc < col_offset) 0 else COLS - 1])) * kernel_r[kc];
-                },
-                .zero => {
-                  // Skip
-                },
-                .max => {
-                  sum += 255.0 * kernel_r[kc];
-                },
-              }
-            } else {
-              sum += @as(f32, @floatFromInt(image[r][c + kc - col_offset])) * kernel_r[kc];
-            }
-          }
-          output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
-        }
-      }
-      return output_image;
-    }
-
-    // Helper function for column-wise 1D convolution (for separable kernels)
-    // Takes the image by value and returns a new image.
-    fn applyColumnConvolution(image: [ROWS][COLS]u8, kernel_c: anytype, comptime edge_behaviour: EdgeBehaviour) [ROWS][COLS]u8 {
-      @setEvalBranchQuota(1000_000);
-      const kernel_len = kernel_c.len;
-      const row_offset = kernel_len / 2;
-
-      var output_image: [ROWS][COLS]u8 = undefined;
-
-      for (0..ROWS) |r| {
-        for (0..COLS) |c| {
-          var sum: f32 = 0.0;
-          inline for (0..kernel_len) |kr| {
-            if (r + kr < row_offset or r + kr >= ROWS + row_offset) {
-              switch (edge_behaviour) {
-                .repeat => {
-                  sum += @as(f32, @floatFromInt(image[if (r + kr < row_offset) 0 else ROWS - 1][c])) * kernel_c[kr];
-                },
-                .zero => {
-                  // Skip
-                },
-                .max => {
-                  sum += 255 * kernel_c[kr];
-                },
-              }
-            } else {
-              sum += @as(f32, @floatFromInt(image[r + kr - row_offset][c])) * kernel_c[kr];
-            }
-          }
-        output_image[r][c] = @intFromFloat(std.math.clamp(sum, 0, 255));
-        }
-      }
-      return output_image;
-    }
-
-    // Helper function for 1D convolution
-    // Sets the images automatically
-    fn applySapetableConvolution(
-      self: *@This(),
-      rng: std.Random,
-      image: [ROWS][COLS]u8,
-      kernel_r: anytype, kernel_c: anytype,
-    ) void {
-      @setEvalBranchQuota(1000_000);
-      switch (rng.enumValue(EdgeBehaviour)) {
-        inline .repeat, .zero, .max => |eb1| {
-          switch (rng.enumValue(EdgeBehaviour)) {
-            inline .repeat, .zero, .max => |eb2| {
-              if (rng.boolean()) {
-                self.setImage(applyColumnConvolution(image, kernel_c, eb1));
-                self.setImage(applyRowConvolution(self.images[self.image_count - 1], kernel_r, eb2));
-              } else {
-                self.setImage(applyRowConvolution(image, kernel_r, eb1));
-                self.setImage(applyColumnConvolution(self.images[self.image_count - 1], kernel_c, eb2));
-              }
-            }
-          }
-        }
-      }
-    }
-  };
 }
 
-// Helper function to create a simple test image
-fn create_test_image(comptime ROWS: u32, comptime COLS: u32, value: u8) [ROWS][COLS]u8 {
-  @setEvalBranchQuota(1000_000);
-  var image: [ROWS][COLS]u8 = undefined;
-  for (0..ROWS) |r| {
-    for (0..COLS) |c| {
-      image[r][c] = value;
+test "mutator emits bounded diverse transforms" {
+    const Mutator = GetImageMutator(28, 28);
+    var mutator: Mutator = .{};
+    var image = [_][28]u8{[_]u8{0} ** 28} ** 28;
+    for (8..20) |y| {
+        for (10..18) |x| image[y][x] = 220;
     }
-  }
-  return image;
-}
-
-// Helper function to create a gradient test image
-fn create_gradient_image(comptime ROWS: u32, comptime COLS: u32) [ROWS][COLS]u8 {
-  @setEvalBranchQuota(1000_000);
-  var image: [ROWS][COLS]u8 = undefined;
-  for (0..ROWS) |r| {
-    for (0..COLS) |c| {
-      image[r][c] = @intFromFloat((@as(f32, @floatFromInt(r)) / @as(f32, ROWS - 1) * 255.0 + @as(f32, @floatFromInt(c)) / @as(f32, COLS - 1) * 255.0) / 2.0);
-    }
-  }
-  return image;
-}
-
-
-test "ImageMutator instantiation and initial state" {
-  const Mutator = GetImageMutator(10, 20);
-  const mutator = Mutator{};
-
-  try std.testing.expectEqual(@as(u8, 0), mutator.image_count);
-  // Check if the images array is allocated, no strict way to check undefined content
-  // but we can check its size and type.
-  try std.testing.expectEqual(@as(usize, 16), mutator.images.len);
-  try std.testing.expectEqual(@as(usize, 10), mutator.images[0].len);
-  try std.testing.expectEqual(@as(usize, 20), mutator.images[0][0].len);
-}
-
-test "randomlyMutate runs without crashing and increments image_count" {
-  const Mutator = GetImageMutator(10, 10);
-  var mutator = Mutator{};
-  const image = create_test_image(10, 10, 128);
-  var prng = std.Random.DefaultPrng.init(0); // Seeded RNG for deterministic tests
-  const rng = prng.random();
-
-  mutator.randomlyMutate(image, rng, true);
-
-  // Cannot predict the exact number of mutations applied, but image_count should increase
-  try std.testing.expect(@as(u8, 0) < mutator.image_count);
-  try std.testing.expect(mutator.image_count <= 16);
-
-  // Check dimensions of stored images
-  for (0..mutator.image_count) |i| {
-    try std.testing.expectEqual(@as(usize, 10), mutator.images[i].len);
-    try std.testing.expectEqual(@as(usize, 10), mutator.images[i][0].len);
-  }
-}
-
-test "applyTranslateX shifts image right" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1, 2, 3},
-    .{4, 5, 6},
-    .{7, 8, 9},
-  };
-  const expected: [3][3]u8 = .{
-    .{0, 1, 2},
-    .{0, 4, 5},
-    .{0, 7, 8},
-  };
-
-  const translated_image = Mutator.applyTranslateX(image, 1, .positive); // Shift right by 1
-  try std.testing.expectEqual(expected, translated_image);
-}
-
-test "applyTranslateX shifts image left" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1, 2, 3},
-    .{4, 5, 6},
-    .{7, 8, 9},
-  };
-  const expected: [3][3]u8 = .{
-    .{2, 3, 0},
-    .{5, 6, 0},
-    .{8, 9, 0},
-  };
-
-  const translated_image = Mutator.applyTranslateX(image, 1, .negative); // Shift left by 1
-
-  try std.testing.expectEqual(expected, translated_image);
-}
-
-test "applyTranslateY shifts image down" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1, 2, 3},
-    .{4, 5, 6},
-    .{7, 8, 9},
-  };
-  const expected: [3][3]u8 = .{
-    .{0, 0, 0},
-    .{1, 2, 3},
-    .{4, 5, 6},
-  };
-
-  const translated_image = Mutator.applyTranslateY(image, 1, .positive); // Shift down by 1
-
-  try std.testing.expectEqual(expected, translated_image);
-}
-
-test "applyTranslateY shifts image up" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1, 2, 3},
-    .{4, 5, 6},
-    .{7, 8, 9},
-  };
-  const expected: [3][3]u8 = .{
-    .{4, 5, 6},
-    .{7, 8, 9},
-    .{0, 0, 0},
-  };
-
-  const translated_image = Mutator.applyTranslateY(image, 1, .negative); // Shift up by 1
-
-  try std.testing.expectEqual(expected, translated_image);
-}
-
-test "interpolateBilinear handles integer coordinates" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-
-  try std.testing.expectEqual(@as(u8, 10), Mutator.interpolateBilinear(image, 0.0, 0.0));
-  try std.testing.expectEqual(@as(u8, 50), Mutator.interpolateBilinear(image, 1.0, 1.0));
-  try std.testing.expectEqual(@as(u8, 90), Mutator.interpolateBilinear(image, 2.0, 2.0));
-}
-
-test "interpolateBilinear handles fractional coordinates" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 20},
-    .{30, 40},
-  };
-
-  // Interpolate at (0.5, 0.5)
-  // Expected: ( (10*0.5 + 20*0.5)*0.5 + (30*0.5 + 40*0.5)*0.5 ) = (15*0.5 + 35*0.5) = 7.5 + 17.5 = 25
-  try std.testing.expectEqual(@as(u8, 25), Mutator.interpolateBilinear(image, 0.5, 0.5));
-
-  // Interpolate at (0.25, 0.75)
-  // Top row: 10*(1-0.75) + 20*0.75 = 10*0.25 + 20*0.75 = 2.5 + 15 = 17.5
-  // Bottom row: 30*(1-0.75) + 40*0.75 = 30*0.25 + 40*0.75 = 7.5 + 30 = 37.5
-  // Final: 17.5*(1-0.25) + 37.5*0.25 = 17.5*0.75 + 37.5*0.25 = 13.125 + 9.375 = 22.5
-  try std.testing.expectEqual(@as(u8, 23), Mutator.interpolateBilinear(image, 0.25, 0.75)); // Should round 23
-}
-
-test "interpolateBilinear handles boundary clamping" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 20},
-    .{30, 40},
-  };
-
-  // Test coordinates outside bounds, should clamp to nearest pixel
-  try std.testing.expectEqual(@as(u8, 10), Mutator.interpolateBilinear(image, -0.1, -0.1));
-  try std.testing.expectEqual(@as(u8, 20), Mutator.interpolateBilinear(image, -0.1, 1.1));
-  try std.testing.expectEqual(@as(u8, 30), Mutator.interpolateBilinear(image, 1.1, -0.1));
-  try std.testing.expectEqual(@as(u8, 40), Mutator.interpolateBilinear(image, 1.1, 1.1));
-}
-
-test "applyScale scales down" {
-  const Mutator = GetImageMutator(4, 4);
-  const image = create_gradient_image(4, 4);
-
-  // original is .{
-  //   .{ 0, 42, 85, 127 },
-  //   .{ 42, 85, 127, 170 },
-  //   .{ 85, 127, 170, 212 },
-  //   .{ 127, 170, 212, 255 },
-  // };
-  // and odd positions are extracted, which is as expected
-  const expected_approx: [4][4]u8 = .{
-    .{0, 85, 0, 0},
-    .{85, 170, 0, 0},
-    .{0, 0, 0, 0},
-    .{0, 0, 0, 0},
-  }; // Expected for 0.5 scale, top-left crop
-
-  const scaled_image = Mutator.applyScale(image, 0.5, 0.0, 0.0); // Scale down by 2, crop top-left
-
-  try std.testing.expectEqual(expected_approx, scaled_image);
-}
-
-test "applyScale scales up" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{0, 100},
-    .{200, 255},
-  };
-  // Expected when scaling up by 2, effectively showing the 2x2 input in the top-left 1x1 output quadrant
-  // and interpolating/filling the rest. With position_x=0.5, position_y=0.5, it centers the scaled image.
-  // This is complex to predict exact values without running the algorithm precisely.
-  // Instead, we can test basic properties: dimensions are correct, corners match (if position=0,0).
-
-  const scaled_image = Mutator.applyScale(image, 2.0, 0.5, 0.5); // Scale up by 2, centered
-
-  try std.testing.expectEqual(@as(usize, 2), scaled_image.len);
-  try std.testing.expectEqual(@as(usize, 2), scaled_image[0].len);
-
-  // Test that scaling up fills areas outside the original image with black
-  const scaled_image_tl = Mutator.applyScale(image, 2.0, 0.0, 0.0); // Scale up, top-left
-
-  // The bottom-right quadrant should be black
-  // The top-left pixel should be close to the original top-left pixel
-  // The bottom-right pixel (in output) should be black
-  // Precise checks are hard without exact interpolation values.
-  // A simple check: the output is not identical to the input if scaled.
-  var all_black = true;
-  inline for (0..2) |r| {
-    inline for (0..2) |c| {
-      if (scaled_image_tl[r][c] != 0) {
-        all_black = false;
+    var prng = std.Random.DefaultPrng.init(1234);
+    mutator.randomlyMutate(image, prng.random(), false);
+    try std.testing.expect(mutator.image_count >= 3 and mutator.image_count <= 6);
+    var changed = false;
+    for (0..mutator.image_count) |i| if (!std.mem.eql(u8, std.mem.asBytes(&image), std.mem.asBytes(&mutator.images[i]))) {
+        changed = true;
         break;
-      }
+    };
+    try std.testing.expect(changed);
+}
+
+test "mutator all mode emits every transform" {
+    const Mutator = GetImageMutator(28, 28);
+    var mutator: Mutator = .{};
+    var image = [_][28]u8{[_]u8{0} ** 28} ** 28;
+    for (7..21) |y| {
+        for (9..19) |x| image[y][x] = 200;
     }
-    if (!all_black) break;
-  }
-  try std.testing.expect(!all_black); // Output is not all black
+    var prng = std.Random.DefaultPrng.init(5678);
+    mutator.randomlyMutate(image, prng.random(), true);
+    try std.testing.expectEqual(@as(usize, Mutator.mutation_count), mutator.image_count);
 }
-
-test "applyRotate rotates by 0 degrees" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1, 2, 3},
-    .{4, 5, 6},
-    .{7, 8, 9},
-  };
-
-  const rotated_image = Mutator.applyRotate(image, 0.0, 1.0, 1.0); // Rotate by 0 around center
-
-  // Should be close to the original image (allowing for f32 inaccuracies)
-  try std.testing.expectEqual(image, rotated_image);
-}
-
-test "applyRotate rotates by 90 degrees around center" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{1,  2,  3},
-    .{4,  5,  6},
-    .{7,  8,  9},
-  };
-  const expected_approx: [3][3]u8 = .{
-    .{7,  4,  1},
-    .{8,  5,  2},
-    .{9,  6,  3},
-  }; // 90 degrees clockwise rotation
-
-  const rotated_image = Mutator.applyRotate(image, std.math.pi / 2.0, 0.5, 0.5); // Rotate 90 deg clockwise around (1,1)
-
-  try std.testing.expectEqual(expected_approx, rotated_image);
-}
-
-test "applyBarrelPincushionDistort with strength 0" {
-  const Mutator = GetImageMutator(10, 10);
-  const image = create_test_image(10, 10, 128);
-
-  const distorted_image = Mutator.applyBarrelPincushionDistort(image, 0.0);
-
-  // Should return the original image
-  try std.testing.expectEqual(image, distorted_image);
-}
-
-test "applyBarrelPincushionDistort with positive strength (barrel)" {
-  const Mutator = GetImageMutator(10, 10);
-  const image = create_gradient_image(10, 10); // Use gradient
-  const distorted_image = Mutator.applyBarrelPincushionDistort(image, 0.5);
-
-  // Central pixels might be lighter (pixels pulled from further out)
-  // Corner pixels might be darker (pulled from closer in or black fill)
-  try std.testing.expectEqual(distorted_image[5][5], image[5][5]); // Center Must remain same
-  try std.testing.expectEqual(distorted_image[0][0], 0);
-  try std.testing.expectEqual(distorted_image[9][9], 0);
-}
-
-test "applyBarrelPincushionDistort with negative strength (pincushion)" {
-  const Mutator = GetImageMutator(10, 10);
-  const image = create_gradient_image(10, 10); // Use gradient
-
-  const distorted_image = Mutator.applyBarrelPincushionDistort(image, -0.5);
-  try std.testing.expectEqual(distorted_image[5][5], image[5][5]); // Center Must remain same
-}
-
-test "adjustBrightness increases brightness" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 100},
-    .{200, 240},
-  };
-  const expected: [2][2]u8 = .{
-    .{30, 120},
-    .{220, 255}, // Clamped
-  };
-  try std.testing.expectEqual(expected, Mutator.adjustBrightness(image, 20, .positive));
-}
-
-test "adjustBrightness decreases brightness" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 100},
-    .{200, 240},
-  };
-  const expected: [2][2]u8 = .{
-    .{0, 80}, // Clamped
-    .{180, 220},
-  };
-  try std.testing.expectEqual(expected, Mutator.adjustBrightness(image, 20, .negative));
-}
-
-test "adjustContrast increases contrast" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{50, 128},
-    .{128, 200},
-  };
-  const pivot: f32 = 128.0;
-  const factor: f32 = 2.0; // Increase contrast
-
-  // Expected: (pixel - 128) * 2 + 128, clamped
-  // 50 -> (50 - 128) * 2 + 128 = -78 * 2 + 128 = -156 + 128 = -28 -> 0
-  // 128 -> (128 - 128) * 2 + 128 = 0 * 2 + 128 = 128 -> 128
-  // 200 -> (200 - 128) * 2 + 128 = 72 * 2 + 128 = 144 + 128 = 272 -> 255
-  const expected: [2][2]u8 = .{
-    .{0, 128},
-    .{128, 255},
-  };
-  try std.testing.expectEqual(expected, Mutator.adjustContrast(image, pivot, factor));
-}
-
-test "adjustContrast decreases contrast" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{50, 128},
-    .{128, 200},
-  };
-  const pivot: f32 = 128.0;
-  const factor: f32 = 0.5; // Decrease contrast
-
-  // Expected: (pixel - 128) * 0.5 + 128, clamped
-  // 50 -> (50 - 128) * 0.5 + 128 = -78 * 0.5 + 128 = -39 + 128 = 89 -> 89
-  // 128 -> 128
-  // 200 -> (200 - 128) * 0.5 + 128 = 72 * 0.5 + 128 = 36 + 128 = 164 -> 164
-  const expected: [2][2]u8 = .{
-    .{89, 128},
-    .{128, 164},
-  };
-  try std.testing.expectEqual(expected, Mutator.adjustContrast(image, pivot, factor));
-}
-
-test "adjustGamma with gamma 1.0" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 100},
-    .{200, 240},
-  };
-  const original_image = image; // Copy for comparison
-
-  // Gamma 1.0 should not change the image
-  try std.testing.expectEqual(original_image, Mutator.adjustGamma(image, 1.0));
-}
-
-test "adjustGamma with gamma < 1.0 (lighten)" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 100},
-    .{200, 240},
-  };
-
-  const new_image = Mutator.adjustGamma(image, 0.5); // Lighten
-
-  // Values should increase (get lighter), except possibly 0 and 255 which stay the same.
-  try std.testing.expect(new_image[0][0] >= 10); // 10 should likely increase
-  try std.testing.expect(new_image[0][1] > 100);
-  try std.testing.expect(new_image[1][0] > 200);
-  try std.testing.expect(new_image[1][1] > 240);
-  try std.testing.expect(new_image[1][1] <= 255); // Check clamping
-}
-
-test "adjustGamma with gamma > 1.0 (darken)" {
-  const Mutator = GetImageMutator(2, 2);
-  const image: [2][2]u8 = .{
-    .{10, 100},
-    .{200, 240},
-  };
-
-  const new_image = Mutator.adjustGamma(image, 2.0); // Darken
-
-  // Values should decrease (get darker), except possibly 0 and 255.
-  try std.testing.expect(new_image[0][0] <= 10); // 10 should likely decrease
-  try std.testing.expect(new_image[0][0] >= 0); // Check clamping
-  try std.testing.expect(new_image[0][1] < 100);
-  try std.testing.expect(new_image[1][0] < 200);
-  try std.testing.expect(new_image[1][1] < 240);
-}
-
-test "addNoiseGaussian with std_dev 0" {
-  const Mutator = GetImageMutator(5, 5);
-  const image = create_test_image(5, 5, 100);
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-
-  const noised_image = Mutator.addNoiseGaussian(rng, image, 0.0);
-
-  // Should return the original image
-  try std.testing.expectEqual(image, noised_image);
-}
-
-test "addNoiseGaussian with positive std_dev" {
-  const Mutator = GetImageMutator(5, 5);
-  const image = create_test_image(5, 5, 100);
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-
-  const noised_image = Mutator.addNoiseGaussian(rng, image, 10.0);
-
-  // The image should be different from the original
-  var is_same = true;
-  inline for (0..5) |r| {
-    inline for (0..5) |c| {
-      if (noised_image[r][c] != image[r][c]) {
-        is_same = false;
-        break;
-      }
-    }
-    if (!is_same) break;
-  }
-  try std.testing.expect(!is_same);
-
-  // Check clamping (values should be between 0 and 255)
-  inline for (0..5) |r| {
-    inline for (0..5) |c| {
-      try std.testing.expect(noised_image[r][c] >= 0 and noised_image[r][c] <= 255);
-    }
-  }
-}
-
-test "addNoiseSaltAndPepper with probability 0" {
-  const Mutator = GetImageMutator(5, 5);
-  const image = create_test_image(5, 5, 100);
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-
-  const noised_image = Mutator.addNoiseSaltAndPepper(rng, image, 0.0);
-
-  // Should return the original image
-  try std.testing.expectEqual(image, noised_image);
-}
-
-test "addNoiseSaltAndPepper with probability 1" {
-  const Mutator = GetImageMutator(5, 5);
-  const image = create_test_image(5, 5, 100);
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-
-  const noised_image = Mutator.addNoiseSaltAndPepper(rng, image, 1.0);
-
-  // All pixels should be either 0 or 255
-  inline for (0..5) |r| {
-    inline for (0..5) |c| {
-      try std.testing.expect(noised_image[r][c] == 0 or noised_image[r][c] == 255);
-    }
-  }
-}
-
-test "addNoiseSaltAndPepper with intermediate probability" {
-  const Mutator = GetImageMutator(10, 10); // Larger image for better probability distribution
-  const image = create_test_image(10, 10, 100);
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-
-  const noised_image = Mutator.addNoiseSaltAndPepper(rng, image, 0.1); // 10% chance of noise
-
-  // Some pixels should be 0 or 255, and some should remain 100.
-  var has_0_or_255 = false;
-  var has_100 = false;
-  inline for (0..10) |r| {
-    inline for (0..10) |c| {
-      if (noised_image[r][c] == 0 or noised_image[r][c] == 255) {
-        has_0_or_255 = true;
-      } else if (noised_image[r][c] == 100) {
-        has_100 = true;
-      }
-    }
-  }
-  try std.testing.expect(has_0_or_255);
-  try std.testing.expect(has_100);
-}
-
-test "applyConvolution with identity kernel" {
-  const Mutator = GetImageMutator(5, 5);
-  const image = create_gradient_image(5, 5);
-  const kernel: [3][3]f32 = .{
-    .{0, 0, 0},
-    .{0, 1, 0},
-    .{0, 0, 0},
-  };
-
-  const convolved_image = Mutator.applyConvolution(image, kernel, .zero); // Edge behaviour doesn't matter for identity
-
-  // Should be close to the original image
-  try std.testing.expectEqual(image, convolved_image);
-}
-
-test "applyConvolution with simple blur kernel (.zero edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel: [3][3]f32 = .{
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-  }; // Box blur kernel
-
-  const convolved_image = Mutator.applyConvolution(image, kernel, .zero);
-
-  const expected_approx: [3][3]u8 = .{
-    .{13, 23, 17},
-    .{30, 50, 36},
-    .{26, 43, 31},
-  }; // Manual calculation with zero padding
-
-  try std.testing.expectEqual(expected_approx, convolved_image);
-}
-
-test "applyConvolution with simple blur kernel (.repeat edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel: [3][3]f32 = .{
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-  }; // Box blur kernel
-
-  const convolved_image = Mutator.applyConvolution(image, kernel, .repeat);
-
-  // Expected values based on the specific repeat logic in the code
-  const expected_approx: [3][3]u8 = .{
-    .{23, 30, 36},
-    .{43, 50, 56},
-    .{63, 70, 76},
-  };
-
-  try std.testing.expectEqual(expected_approx, convolved_image);
-}
-
-test "applyConvolution with simple blur kernel (.max edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel: [3][3]f32 = .{
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-    .{1.0 / 9.0, 1.0 / 9.0, 1.0 / 9.0},
-  }; // Box blur kernel
-
-  const convolved_image = Mutator.applyConvolution(image, kernel, .max);
-
-  const expected_approx: [3][3]u8 = .{
-    .{155, 108, 159},
-    .{115, 50, 121},
-    .{168, 128, 172},
-  };
-
-  try std.testing.expectEqual(expected_approx, convolved_image);
-}
-
-
-test "applyRowConvolution with identity kernel (.zero edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel_r: [3]f32 = .{0, 1, 0};
-
-  const convolved_image = Mutator.applyRowConvolution(image, kernel_r, .zero);
-
-  // Should be close to the original image
-  try std.testing.expectEqual(image, convolved_image);
-}
-
-test "applyRowConvolution with simple blur kernel (.repeat edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel_r: [3]f32 = .{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}; // Box blur 1D kernel
-
-  const convolved_image = Mutator.applyRowConvolution(image, kernel_r, .repeat);
-
-  const expected_approx: [3][3]u8 = .{
-    .{13, 20, 26},
-    .{43, 50, 56},
-    .{73, 80, 86},
-  };
-
-  try std.testing.expectEqual(expected_approx, convolved_image);
-}
-
-test "applyColumnConvolution with identity kernel (.zero edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel_c: [3]f32 = .{0, 1, 0};
-
-  const convolved_image = Mutator.applyColumnConvolution(image, kernel_c, .zero);
-
-  // Should be close to the original image
-  try std.testing.expectEqual(image, convolved_image);
-}
-
-test "applyColumnConvolution with simple blur kernel (.repeat edge)" {
-  const Mutator = GetImageMutator(3, 3);
-  const image: [3][3]u8 = .{
-    .{10, 20, 30},
-    .{40, 50, 60},
-    .{70, 80, 90},
-  };
-  const kernel_c: [3]f32 = .{1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0}; // Box blur 1D kernel
-
-  const convolved_image = Mutator.applyColumnConvolution(image, kernel_c, .repeat);
-
-  const expected_approx: [3][3]u8 = .{
-    .{20, 30, 40},
-    .{40, 50, 60},
-    .{60, 70, 80},
-  };
-
-  try std.testing.expectEqual(expected_approx, convolved_image);
-}
-
-test "Image Mutation" {
-  const read_minst = @import("read_minst.zig");
-  const printImage = @import("nn/logger.zig").printImage;
-  const MNIST = read_minst.GetMinstIterator(28, 28);
-  const MNISTMutator = GetImageMutator(28, 28);
-
-  const allocator = std.testing.allocator;
-  var prng = std.Random.DefaultPrng.init(0);
-  const rng = prng.random();
-  var mnist_test = try MNIST.init("./datasets/t10k-images.idx3-ubyte", "./datasets/t10k-labels.idx1-ubyte", allocator);
-  defer mnist_test.free(allocator);
-  const image = mnist_test.next().?.image.*;
-
-  std.debug.print("Original Image\n", .{});
-  _ = printImage;
-  // printImage(image);
-
-  std.debug.print("TranslateX +7\n", .{});
-  _ = (MNISTMutator.applyTranslateX(image, 7, .positive));
-
-  std.debug.print("TranslateX -7\n", .{});
-  _ = (MNISTMutator.applyTranslateX(image, 7, .negative));
-
-  std.debug.print("TranslateY +7\n", .{});
-  _ = (MNISTMutator.applyTranslateY(image, 7, .positive));
-
-  std.debug.print("TranslateY -7\n", .{});
-  _ = (MNISTMutator.applyTranslateY(image, 7, .negative));
-
-  std.debug.print("Scale 2 (center)\n", .{});
-  _ = (MNISTMutator.applyScale(image, 2, 0.5, 0.5));
-
-  std.debug.print("Scale 0.5 (top-left)\n", .{});
-  _ = (MNISTMutator.applyScale(image, 0.5, 0, 0));
-
-  std.debug.print("Scale 0.5 (bottom-right)\n", .{});
-  _ = (MNISTMutator.applyScale(image, 0.5, 1, 1));
-
-  std.debug.print("Scale 0.5 (center)\n", .{});
-  _ = (MNISTMutator.applyScale(image, 0.5, 0.5, 0.5));
-
-  // Note: This looks squisshed because of the printing function, rotation seems to be working correctly
-  std.debug.print("Rotate +pi/2 (center)\n", .{});
-  _ = (MNISTMutator.applyRotate(image, std.math.pi/2.0, 0.5, 0.5));
-
-  std.debug.print("Rotate -pi/2 (center)\n", .{});
-  _ = (MNISTMutator.applyRotate(image, -std.math.pi/2.0, 0.5, 0.5));
-
-  std.debug.print("Sharpen v1\n", .{});
-  _ = (MNISTMutator.applyConvolution(image, [3][3]f32{
-    .{ 0, -1,  0},
-    .{-1,  5, -1},
-    .{ 0, -1,  0},
-  }, .repeat));
-
-  std.debug.print("Sharpen v2\n", .{});
-  _ = (MNISTMutator.applyConvolution(image, [3][3]f32{
-    .{-1, -1, -1},
-    .{-1,  9, -1},
-    .{-1, -1, -1},
-  }, .repeat));
-
-  std.debug.print("Distort (barrel)\n", .{});
-  _ = (MNISTMutator.applyBarrelPincushionDistort(image, 1));
-
-  std.debug.print("Distort (pincushion)\n", .{});
-  _ = (MNISTMutator.applyBarrelPincushionDistort(image, -0.5));
-
-  std.debug.print("Filter (brightness +20)\n", .{});
-  _ = (MNISTMutator.adjustBrightness(image, 20, .positive));
-
-  std.debug.print("Filter (contrast 0.5)\n", .{});
-  _ = (MNISTMutator.adjustContrast(image, 128, 0.5));
-
-  std.debug.print("Filter (contrast 2)\n", .{});
-  _ = (MNISTMutator.adjustContrast(image, 128, 2));
-
-  std.debug.print("Filter (gamma 2.0)\n", .{});
-  _ = (MNISTMutator.adjustGamma(image, 2.0));
-
-  std.debug.print("Noise (gaussian 64)\n", .{});
-  _ = (MNISTMutator.addNoiseGaussian(rng, image, 64));
-
-  std.debug.print("Noise (salt-and-pepper 0.25)\n", .{});
-  _ = (MNISTMutator.addNoiseSaltAndPepper(rng, image, 0.25));
-
-  std.debug.print("Blur (gaussian)\n", .{});
-  _ = (MNISTMutator.applyRowConvolution(
-    MNISTMutator.applyColumnConvolution(image, [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0}, .repeat),
-    [3]f32{1.0/4.0, 2.0/4.0, 1.0/4.0},
-    .repeat,
-  ));
-
-  std.debug.print("Blur (box)\n", .{});
-  _ = (MNISTMutator.applyRowConvolution(
-    MNISTMutator.applyColumnConvolution(image, [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0}, .repeat),
-    [3]f32{1.0/3.0, 1.0/3.0, 1.0/3.0},
-    .repeat,
-  ));
-
-  std.debug.print("Blur (motion-x)\n", .{});
-  _ = (MNISTMutator.applyRowConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, .repeat));
-
-  std.debug.print("Blur (motion-y)\n", .{});
-  _ = (MNISTMutator.applyColumnConvolution(image, [4]f32{1.0/4.0, 1.0/4.0, 1.0/4.0, 1.0/4.0}, .repeat));
-
-  std.debug.print("Blur (lens)\n", .{});
-  _ = (MNISTMutator.applyConvolution(image, [4][4]f32{
-    .{0,        1.0/12.0, 1.0/12.0,        0},
-    .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
-    .{1.0/12.0, 1.0/12.0, 1.0/12.0, 1.0/12.0},
-    .{0,        1.0/12.0, 1.0/12.0,        0}
-  }, .repeat));
-}
-

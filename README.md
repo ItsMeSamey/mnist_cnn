@@ -1,56 +1,52 @@
-# Convolutional Neural Network Project
+# MNIST CNN in Zig
 
-This project is a basic implementation of a convolutional neural network from scratch in Zig, final model has accuracy of 99.24% on MNIST test dataset.
+Single-threaded CPU implementation of the trained 99.24% MNIST model. The inference path is specialized for this network and runs with f32 parameters while remaining compatible with the existing f64 `.cnn` model file.
 
-There is a [Python port](https://github.com/ItsMeSamey/cnn_digit_recognition_python) available too with (almost) same features but worse performances.
+Requires **Zig 0.16.0**.
 
-## Usage
-
-1.  Ensure you have Zig installed.
-2.  Clone the repository or download the project files using
-```bash
-git clone --depth=1 https://github.com/ItsMeSamey/cnn_digit_recognition_zig.git
-```
-
-### Testing accuracy on MNIST dataset
-
-Run the main script to test the network on the MNIST dataset.
+## Evaluate
 
 ```bash
-zig run main.zig -OReleaseFast
+zig build -Doptimize=ReleaseFast
+./zig-out/bin/cnn --test
 ```
-this will provide you with a menu to choose from ``(r)etrain / (c)ontinue / (u)nsettle / (t)est`` if a model is already present or will start training if none is found.
 
-### Demo Application
+The default mode is also evaluation, so `./zig-out/bin/cnn` is equivalent.
 
-1.  Build and run the server using:
+The fast runtime:
+
+- loads f64 parameters directly into the f32 inference layout without retaining a second full model copy;
+- uses one heap allocation for model parameters plus reusable inference workspace;
+- vectorizes the parallel convolution branches and dense dot products;
+- performs no allocation per image;
+- stays single-threaded and CPU-only.
+
+## Train
+
+Start from a fresh initialization:
 
 ```bash
-zig run server.zig -OReleaseFast
+./zig-out/bin/cnn --train
 ```
 
-2.  Open the `demo.html` file in your web browser to launch the interactive demo.
+Continue from the existing model:
 
+```bash
+./zig-out/bin/cnn --continue
+```
 
-## File Structure
+Training uses bounded augmentation: each selected source image produces 3 to 6 distinct randomized transforms instead of potentially expanding by roughly half of every transform type. Available transforms include translation, rotation, isotropic and anisotropic scaling, shear, combined affine warps, perspective, radial, wave and smooth elastic distortion, blur, motion blur, sharpening, dilation, erosion, intensity/gamma changes, noise, and cutout.
 
-- `nn/cnn.zig`: Contains the main CNN structure and related functions.
-- `nn/layer.zig`: Defines the different layer types and their forward/backward logic.
-- `nn/functions_activate.zig`: Implements various activation functions.
-- `nn/functions_loss.zig`: Implements different loss functions.
-- `nn/functions_reset.zig`: Implements different variants to initialize/modify weights and biases.
-- `nn/logger.zig`: Implements a logging functionality that can be enabled on per file basis. Also includes a function to print test set results.
-- `nn/meta.zig`: Contains functionality for saving/loading models, creating hashes/offset json for structs etc. and more!
+## Demo server
 
-- `read_mnist.zig`: Handles reading the MNIST dataset files and includes iterator wrappers for training.
-- `image_operations.zig`: Contains functions for image augmentation and operations.
+```bash
+zig build serve -Doptimize=ReleaseFast
+```
 
-- `main.zig`: Contains the main entry point for the application, handling test and train modes.
+Then open `demo.html`. The server listens on `127.0.0.1:5000` and accepts a 784-byte image at `POST /predict`.
 
-- `server.zig`: A web server to handle requests from the demo application.
-- `demo.html`: The frontend HTML and JavaScript for the web demo.
+## Tests
 
-## License
-
-This project is licensed under the `GNU AFFERO GENERAL PUBLIC LICENSE Version 3` - see the [LICENSE](LICENSE) file for details.
-
+```bash
+zig build test
+```

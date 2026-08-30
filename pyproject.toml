@@ -16,7 +16,6 @@ dependencies = [
 
 [project.scripts]
 mnist-zig-train = "mnist_zig.train:main"
-mnist-zig-eval = "mnist_zig.main:main"
 
 [tool.setuptools]
 package-dir = {"" = "python"}

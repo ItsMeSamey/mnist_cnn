@@ -1,26 +1,98 @@
 const std = @import("std");
 const runtime_mod = @import("fast_model.zig");
+const augment = @import("augment.zig");
 const Mnist = @import("read_mnist.zig");
 
 const FastRuntime = runtime_mod.FastRuntime;
 const CLASS_COUNT = runtime_mod.CLASS_COUNT;
 const UNKNOWN_CLASS = runtime_mod.UNKNOWN_CLASS;
 
-const Options = struct {
+const Common = struct {
     model: []const u8 = runtime_mod.MODEL_FILENAME,
-    images: []const u8 = "data/t10k-images.idx3-ubyte",
-    labels: []const u8 = "data/t10k-labels.idx1-ubyte",
+    seed: u64 = 0,
 };
 
-fn parseArgs(args: []const [:0]const u8) !Options {
-    var out = Options{};
-    var i: usize = 1;
+const EvalOptions = struct {
+    common: Common = .{},
+    images: []const u8 = "data/t10k-images.idx3-ubyte",
+    labels: []const u8 = "data/t10k-labels.idx1-ubyte",
+    variations: u32 = 0,
+    results: bool = false,
+};
+
+const PredictOptions = struct {
+    common: Common = .{},
+    input: ?[]const u8 = null,
+    transform: ?augment.Transform = null,
+    variations: u32 = 0,
+    results: bool = false,
+};
+
+fn usage() void {
+    std.debug.print(
+        "usage:\n" ++
+            "  cnn predict --input image.raw [--transform NAME] [--seed N]\n" ++
+            "  cnn predict --input image.raw --variations N [--seed N] [--results]\n" ++
+            "  cnn eval [--images FILE] [--labels FILE] [--variations N] [--seed N] [--results]\n" ++
+            "  cnn transforms\n" ++
+            "common: --model FILE\n" ++
+            "image.raw is exactly 784 grayscale u8 pixels.\n" ++
+            "--variations uses the exact training augment_digits() path.\n" ++
+            "--results emits per-variation predictions in addition to aggregate benchmark data.\n",
+        .{},
+    );
+}
+
+fn parseU64(s: []const u8) !u64 {
+    return std.fmt.parseInt(u64, s, 10) catch error.InvalidArgument;
+}
+fn parseU32(s: []const u8) !u32 {
+    return std.fmt.parseInt(u32, s, 10) catch error.InvalidArgument;
+}
+
+fn parsePredict(args: []const [:0]const u8) !PredictOptions {
+    var out = PredictOptions{};
+    var i: usize = 2;
     while (i < args.len) : (i += 1) {
         const arg = args[i];
         if (std.mem.eql(u8, arg, "--model")) {
             i += 1;
             if (i >= args.len) return error.MissingArgumentValue;
-            out.model = args[i];
+            out.common.model = args[i];
+        } else if (std.mem.eql(u8, arg, "--input")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.input = args[i];
+        } else if (std.mem.eql(u8, arg, "--seed")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.common.seed = try parseU64(args[i]);
+        } else if (std.mem.eql(u8, arg, "--transform")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.transform = augment.Transform.parse(args[i]) orelse return error.InvalidTransform;
+        } else if (std.mem.eql(u8, arg, "--variations")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.variations = try parseU32(args[i]);
+        } else if (std.mem.eql(u8, arg, "--results")) {
+            out.results = true;
+        } else return error.InvalidArgument;
+    }
+    if (out.input == null) return error.MissingInput;
+    if (out.transform != null and out.variations != 0) return error.ConflictingModes;
+    return out;
+}
+
+fn parseEval(args: []const [:0]const u8) !EvalOptions {
+    var out = EvalOptions{};
+    var i: usize = 2;
+    while (i < args.len) : (i += 1) {
+        const arg = args[i];
+        if (std.mem.eql(u8, arg, "--model")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.common.model = args[i];
         } else if (std.mem.eql(u8, arg, "--images")) {
             i += 1;
             if (i >= args.len) return error.MissingArgumentValue;
@@ -29,42 +101,170 @@ fn parseArgs(args: []const [:0]const u8) !Options {
             i += 1;
             if (i >= args.len) return error.MissingArgumentValue;
             out.labels = args[i];
-        } else {
-            return error.InvalidArgument;
-        }
+        } else if (std.mem.eql(u8, arg, "--seed")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.common.seed = try parseU64(args[i]);
+        } else if (std.mem.eql(u8, arg, "--variations")) {
+            i += 1;
+            if (i >= args.len) return error.MissingArgumentValue;
+            out.variations = try parseU32(args[i]);
+        } else if (std.mem.eql(u8, arg, "--results")) {
+            out.results = true;
+        } else return error.InvalidArgument;
     }
     return out;
 }
 
-pub fn main(init: std.process.Init) !void {
-    const io = init.io;
-    const args = try init.minimal.args.toSlice(init.arena.allocator());
-    const options = try parseArgs(args);
+fn readRawImage(io: std.Io, path: []const u8) ![28][28]u8 {
+    const dir = std.Io.Dir.cwd();
+    const stat = try dir.statFile(io, path, .{});
+    if (stat.size != 28 * 28) return error.InvalidImageSize;
+    var file = try dir.openFile(io, path, .{});
+    defer file.close(io);
+    var buffer: [28 * 28]u8 = undefined;
+    var reader_buffer: [1024]u8 = undefined;
+    var reader = file.reader(io, &reader_buffer);
+    try reader.interface.readSliceAll(&buffer);
+    return @bitCast(buffer);
+}
 
-    const runtime = try init.gpa.create(FastRuntime);
-    defer init.gpa.destroy(runtime);
-    try runtime.load(io, options.model);
+fn printPrediction(writer: *std.Io.Writer, prediction: u8, probabilities: *const [CLASS_COUNT]f32) !void {
+    try writer.print("{{\"prediction\":{d},\"probabilities\":[", .{prediction});
+    for (probabilities, 0..) |p, i| {
+        if (i != 0) try writer.writeByte(',');
+        try writer.print("{d}", .{p});
+    }
+    try writer.writeAll("]}\n");
+}
 
-    var mnist = try Mnist.Iterator.init(io, options.images, options.labels, init.gpa);
-    defer mnist.deinit(init.gpa);
+fn printEvalResult(writer: *std.Io.Writer, image_index: u64, variation: ?u64, label: u8, prediction: u8, probabilities: *const [CLASS_COUNT]f32) !void {
+    try writer.print("{{\"image\":{d},", .{image_index});
+    if (variation) |v| try writer.print("\"variation\":{d},", .{v});
+    try writer.print("\"label\":{d},\"prediction\":{d},\"probabilities\":[", .{ label, prediction });
+    for (probabilities, 0..) |p, i| {
+        if (i != 0) try writer.writeByte(',');
+        try writer.print("{d}", .{p});
+    }
+    try writer.writeAll("]}\n");
+}
 
-    var matrix = [_][CLASS_COUNT]u32{[_]u32{0} ** CLASS_COUNT} ** 10;
+fn runPredict(io: std.Io, allocator: std.mem.Allocator, opts: PredictOptions, writer: *std.Io.Writer) !void {
+    const runtime = try allocator.create(FastRuntime);
+    defer allocator.destroy(runtime);
+    try runtime.load(io, opts.common.model);
+    const bytes = try readRawImage(io, opts.input.?);
     var probabilities: [CLASS_COUNT]f32 = undefined;
-    var correct: u32 = 0;
-    var rejected: u32 = 0;
-    while (mnist.next()) |item| {
-        const prediction = runtime.model.predictBytes(&runtime.workspace, item.image, &probabilities);
-        matrix[item.label][prediction] += 1;
-        if (prediction == item.label) correct += 1;
-        if (prediction == UNKNOWN_CLASS) rejected += 1;
+
+    if (opts.variations == 0) {
+        if (opts.transform) |t| {
+            const base = augment.fromBytes(&bytes);
+            const transformed = augment.apply(&base, t, opts.common.seed);
+            const prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
+            try printPrediction(writer, prediction, &probabilities);
+        } else {
+            const prediction = runtime.model.predictBytes(&runtime.workspace, &bytes, &probabilities);
+            try printPrediction(writer, prediction, &probabilities);
+        }
+        return;
     }
 
-    for (matrix, 0..) |row, digit| {
-        std.debug.print("{d}: ", .{digit});
-        for (row) |value| std.debug.print("{d} ", .{value});
-        std.debug.print("\n", .{});
+    const base = augment.fromBytes(&bytes);
+    var votes = [_]u32{0} ** CLASS_COUNT;
+    var sums = [_]f64{0} ** CLASS_COUNT;
+    const started = std.Io.Clock.awake.now(io).nanoseconds;
+    for (0..opts.variations) |v| {
+        const transformed = augment.augmentDigits(&base, augment.seedFor(opts.common.seed, 0, v));
+        const prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
+        votes[prediction] += 1;
+        for (probabilities, 0..) |p, i| sums[i] += p;
+        if (opts.results) {
+            try writer.print("{{\"variation\":{d},", .{v});
+            try writer.print("\"prediction\":{d},\"probabilities\":[", .{prediction});
+            for (probabilities, 0..) |p, i| {
+                if (i != 0) try writer.writeByte(',');
+                try writer.print("{d}", .{p});
+            }
+            try writer.writeAll("]}\n");
+        }
     }
-    const total: f64 = @floatFromInt(mnist.count);
-    std.debug.print("correct={d}/{d} accuracy={d:.4}%\n", .{ correct, mnist.count, @as(f64, @floatFromInt(correct)) * 100.0 / total });
-    std.debug.print("false_reject={d}/{d} rate={d:.4}%\n", .{ rejected, mnist.count, @as(f64, @floatFromInt(rejected)) * 100.0 / total });
+    const elapsed_ns: i96 = std.Io.Clock.awake.now(io).nanoseconds - started;
+    var best: usize = 0;
+    for (votes[1..], 1..) |v, i| {
+        if (v > votes[best]) best = i;
+    }
+    try writer.print("{{\"variations\":{d},\"prediction\":{d},\"elapsed_ns\":{d},\"ns_per_variation\":{d:.2},\"mean_probabilities\":[", .{
+        opts.variations, best, elapsed_ns, @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(opts.variations)),
+    });
+    for (sums, 0..) |sum, i| {
+        if (i != 0) try writer.writeByte(',');
+        try writer.print("{d}", .{sum / @as(f64, @floatFromInt(opts.variations))});
+    }
+    try writer.writeAll("]}\n");
+}
+
+fn runEval(io: std.Io, allocator: std.mem.Allocator, opts: EvalOptions, writer: *std.Io.Writer) !void {
+    const runtime = try allocator.create(FastRuntime);
+    defer allocator.destroy(runtime);
+    try runtime.load(io, opts.common.model);
+    var mnist = try Mnist.Iterator.init(io, opts.images, opts.labels, allocator);
+    defer mnist.deinit(allocator);
+    var probabilities: [CLASS_COUNT]f32 = undefined;
+    var correct: u64 = 0;
+    var rejected: u64 = 0;
+    var evaluated: u64 = 0;
+    const started = std.Io.Clock.awake.now(io).nanoseconds;
+    var image_index: u64 = 0;
+    while (mnist.next()) |item| : (image_index += 1) {
+        if (opts.variations == 0) {
+            const prediction = runtime.model.predictBytes(&runtime.workspace, item.image, &probabilities);
+            correct += @intFromBool(prediction == item.label);
+            rejected += @intFromBool(prediction == UNKNOWN_CLASS);
+            evaluated += 1;
+            if (opts.results) try printEvalResult(writer, image_index, null, item.label, prediction, &probabilities);
+        } else {
+            const base = augment.fromBytes(item.image);
+            for (0..opts.variations) |v| {
+                const transformed = augment.augmentDigits(&base, augment.seedFor(opts.common.seed, image_index, v));
+                const prediction = runtime.model.predictFloats(&runtime.workspace, &transformed, &probabilities);
+                correct += @intFromBool(prediction == item.label);
+                rejected += @intFromBool(prediction == UNKNOWN_CLASS);
+                evaluated += 1;
+                if (opts.results) try printEvalResult(writer, image_index, v, item.label, prediction, &probabilities);
+            }
+        }
+    }
+    const elapsed_ns: i96 = std.Io.Clock.awake.now(io).nanoseconds - started;
+    try writer.print("{{\"images\":{d},\"variations_per_image\":{d},\"evaluated\":{d},\"correct\":{d},\"accuracy\":{d:.6},\"rejected\":{d},\"reject_rate\":{d:.6},\"elapsed_ns\":{d},\"ns_per_eval\":{d:.2}}}\n", .{
+        mnist.count,                                                              opts.variations, evaluated,                                                              correct,
+        @as(f64, @floatFromInt(correct)) / @as(f64, @floatFromInt(evaluated)),    rejected,        @as(f64, @floatFromInt(rejected)) / @as(f64, @floatFromInt(evaluated)), elapsed_ns,
+        @as(f64, @floatFromInt(elapsed_ns)) / @as(f64, @floatFromInt(evaluated)),
+    });
+}
+
+pub fn main(init: std.process.Init) !void {
+    const args = try init.minimal.args.toSlice(init.arena.allocator());
+    var stdout_buffer: [16 * 1024]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writer(init.io, &stdout_buffer);
+    const writer = &stdout_writer.interface;
+    defer writer.flush() catch {};
+
+    if (args.len < 2) {
+        usage();
+        return error.MissingMode;
+    }
+    if (std.mem.eql(u8, args[1], "transforms")) {
+        for (augment.transform_names) |name| try writer.print("{s}\n", .{name});
+        return;
+    }
+    if (std.mem.eql(u8, args[1], "predict")) return runPredict(init.io, init.gpa, try parsePredict(args), writer);
+    if (std.mem.eql(u8, args[1], "eval")) return runEval(init.io, init.gpa, try parseEval(args), writer);
+    usage();
+    return error.InvalidMode;
+}
+
+test "cli transform parser only accepts training transforms" {
+    for (augment.transform_names) |name| try std.testing.expect(augment.Transform.parse(name) != null);
+    try std.testing.expect(augment.Transform.parse("rotate90") == null);
+    try std.testing.expect(augment.Transform.parse("invert") == null);
 }

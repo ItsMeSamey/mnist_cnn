@@ -2,7 +2,7 @@ const std = @import("std");
 
 pub const CLASS_COUNT: usize = 11;
 pub const UNKNOWN_CLASS: u8 = 10;
-pub const MODEL_FILENAME = "models/mnist_reject_v4.mnz";
+pub const MODEL_FILENAME = "models/cnn.mnz";
 const MAGIC = "MNISTZ4\x00";
 const VERSION: u32 = 4;
 const ARCHITECTURE_ID: u32 = 1;
@@ -102,8 +102,7 @@ pub const FastModel = extern struct {
         }
     }
 
-    /// Load an already-materialized .mnz image. This is used by WASM after XZ
-    /// decompression because Zig 0.16's XZ reader materializes a whole block.
+    /// Load an already-materialized .mnz image, used by the WASM staging ABI.
     pub fn loadBytes(self: *FastModel, bytes: []const u8) !void {
         if (bytes.len != SERIALIZED_MODEL_BYTES) return error.InvalidModelSize;
         try validateHeader(bytes[0..HEADER_BYTES]);
@@ -121,7 +120,7 @@ pub const FastModel = extern struct {
         const a = &workspace.a;
         const b = &workspace.b;
 
-        stemConv(image, &self.stem_w, &self.stem_b, a[0 .. 28 * 28 * 32]);
+        stemConvBytes(image, &self.stem_w, &self.stem_b, a[0 .. 28 * 28 * 32]);
         maxPool2(28, 28, 32, a[0 .. 28 * 28 * 32], b[0 .. 14 * 14 * 32]);
 
         depthwiseRelu(14, 14, 32, &self.dw1_w, &self.dw1_b, b[0 .. 14 * 14 * 32], a[0 .. 14 * 14 * 32]);
@@ -136,6 +135,35 @@ pub const FastModel = extern struct {
         pointwiseRelu(7, 7, 128, 128, &self.pw4_w, &self.pw4_b, b[0 .. 7 * 7 * 128], a[0 .. 7 * 7 * 128]);
         maxPool2(7, 7, 128, a[0 .. 7 * 7 * 128], b[0 .. 3 * 3 * 128]);
 
+        dense(3 * 3 * 128, 160, true, &self.fc1_w, &self.fc1_b, b[0 .. 3 * 3 * 128], a[0..160]);
+        dense(160, 64, true, &self.fc2_w, &self.fc2_b, a[0..160], b[0..64]);
+        dense(64, CLASS_COUNT, false, &self.out_w, &self.out_b, b[0..64], probabilities);
+        return softmax(probabilities);
+    }
+
+    /// Predict an image already represented in training-space [0,1] floats.
+    /// This avoids quantizing augmented images back through u8 before inference.
+    pub fn predictFloats(
+        self: *const FastModel,
+        workspace: *Workspace,
+        image: *const [28 * 28]f32,
+        probabilities: *[CLASS_COUNT]f32,
+    ) u8 {
+        const a = &workspace.a;
+        const b = &workspace.b;
+
+        stemConvFloats(image, &self.stem_w, &self.stem_b, a[0 .. 28 * 28 * 32]);
+        maxPool2(28, 28, 32, a[0 .. 28 * 28 * 32], b[0 .. 14 * 14 * 32]);
+        depthwiseRelu(14, 14, 32, &self.dw1_w, &self.dw1_b, b[0 .. 14 * 14 * 32], a[0 .. 14 * 14 * 32]);
+        pointwiseRelu(14, 14, 32, 64, &self.pw1_w, &self.pw1_b, a[0 .. 14 * 14 * 32], b[0 .. 14 * 14 * 64]);
+        depthwiseRelu(14, 14, 64, &self.dw2_w, &self.dw2_b, b[0 .. 14 * 14 * 64], a[0 .. 14 * 14 * 64]);
+        pointwiseRelu(14, 14, 64, 96, &self.pw2_w, &self.pw2_b, a[0 .. 14 * 14 * 64], b[0 .. 14 * 14 * 96]);
+        maxPool2(14, 14, 96, b[0 .. 14 * 14 * 96], a[0 .. 7 * 7 * 96]);
+        depthwiseRelu(7, 7, 96, &self.dw3_w, &self.dw3_b, a[0 .. 7 * 7 * 96], b[0 .. 7 * 7 * 96]);
+        pointwiseRelu(7, 7, 96, 128, &self.pw3_w, &self.pw3_b, b[0 .. 7 * 7 * 96], a[0 .. 7 * 7 * 128]);
+        depthwiseRelu(7, 7, 128, &self.dw4_w, &self.dw4_b, a[0 .. 7 * 7 * 128], b[0 .. 7 * 7 * 128]);
+        pointwiseRelu(7, 7, 128, 128, &self.pw4_w, &self.pw4_b, b[0 .. 7 * 7 * 128], a[0 .. 7 * 7 * 128]);
+        maxPool2(7, 7, 128, a[0 .. 7 * 7 * 128], b[0 .. 3 * 3 * 128]);
         dense(3 * 3 * 128, 160, true, &self.fc1_w, &self.fc1_b, b[0 .. 3 * 3 * 128], a[0..160]);
         dense(160, 64, true, &self.fc2_w, &self.fc2_b, a[0..160], b[0..64]);
         dense(64, CLASS_COUNT, false, &self.out_w, &self.out_b, b[0..64], probabilities);
@@ -174,7 +202,7 @@ fn validateHeader(header: []const u8) !void {
         return error.InvalidNormalization;
 }
 
-fn stemConv(
+fn stemConvBytes(
     image: *const [28][28]u8,
     weights: *const [STEM_W]f32,
     bias: *const [32]f32,
@@ -212,6 +240,51 @@ fn stemConv(
                 }
             }
 
+            const out_base = (y * 28 + x) * OUT;
+            inline for (0..blocks) |block| {
+                const v = @select(f32, acc[block] < zero_vec, zero_vec, acc[block]);
+                inline for (0..lanes) |i| output[out_base + block * lanes + i] = v[i];
+            }
+            inline for (0..tail) |i| output[out_base + blocks * lanes + i] = @max(tail_acc[i], 0.0);
+        }
+    }
+}
+
+fn stemConvFloats(
+    image: *const [28 * 28]f32,
+    weights: *const [STEM_W]f32,
+    bias: *const [32]f32,
+    output: []f32,
+) void {
+    const OUT = 32;
+    const blocks = OUT / lanes;
+    const tail = OUT % lanes;
+    const inv_std: f32 = 1.0 / IMAGE_STD;
+
+    for (0..28) |y| {
+        for (0..28) |x| {
+            var acc: [blocks]Vec = undefined;
+            inline for (0..blocks) |block| acc[block] = bias[block * lanes ..][0..lanes].*;
+            var tail_acc: [tail]f32 = undefined;
+            inline for (0..tail) |i| tail_acc[i] = bias[blocks * lanes + i];
+            for (0..5) |ky| {
+                const iy_signed: isize = @as(isize, @intCast(y)) + @as(isize, @intCast(ky)) - 2;
+                if (iy_signed < 0 or iy_signed >= 28) continue;
+                const iy: usize = @intCast(iy_signed);
+                for (0..5) |kx| {
+                    const ix_signed: isize = @as(isize, @intCast(x)) + @as(isize, @intCast(kx)) - 2;
+                    if (ix_signed < 0 or ix_signed >= 28) continue;
+                    const ix: usize = @intCast(ix_signed);
+                    const value = (image[iy * 28 + ix] - IMAGE_MEAN) * inv_std;
+                    const splat: Vec = @splat(value);
+                    const base = (ky * 5 + kx) * OUT;
+                    inline for (0..blocks) |block| {
+                        const w: Vec = weights[base + block * lanes ..][0..lanes].*;
+                        acc[block] += splat * w;
+                    }
+                    inline for (0..tail) |i| tail_acc[i] += value * weights[base + blocks * lanes + i];
+                }
+            }
             const out_base = (y * 28 + x) * OUT;
             inline for (0..blocks) |block| {
                 const v = @select(f32, acc[block] < zero_vec, zero_vec, acc[block]);

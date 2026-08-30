@@ -10,7 +10,7 @@ import torch.nn.functional as F
 
 IMAGE_MEAN = 0.13066048
 IMAGE_STD = 0.3081078
-MODEL_FILE = "models/mnist_reject_v4.mnz"
+MODEL_FILE = "models/cnn.mnz"
 MAGIC = b"MNISTZ4\0"
 VERSION = 4
 ARCHITECTURE_ID = 1

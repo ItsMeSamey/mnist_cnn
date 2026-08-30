@@ -45,4 +45,50 @@ pub fn build(b: *std.Build) void {
     });
     const test_step = b.step("test", "Run model-runtime tests");
     test_step.dependOn(&b.addRunArtifact(model_tests).step);
+
+    addWasmBuild(b, optimize);
+}
+
+fn addWasmBuild(b: *std.Build, optimize: std.builtin.OptimizeMode) void {
+    const model_path = b.option([]const u8, "model", "Path to the .mnz model embedded in the WebAssembly module") orelse "mnist_reject_v3.mnz";
+    const wasm_target = b.resolveTargetQuery(.{
+        .cpu_arch = .wasm32,
+        .os_tag = .freestanding,
+        .cpu_features_add = std.Target.wasm.featureSet(&.{.simd128}),
+    });
+
+    const generated = b.addWriteFiles();
+    _ = generated.addCopyFile(.{ .cwd_relative = model_path }, "model.mnz");
+    const embedded_source = generated.add(
+        "embedded_model.zig",
+        "pub const bytes align(4) = @embedFile(\"model.mnz\").*;\n",
+    );
+
+    const embedded_module = b.createModule(.{
+        .root_source_file = embedded_source,
+        .target = wasm_target,
+        .optimize = optimize,
+        .single_threaded = true,
+    });
+    const wasm_module = b.createModule(.{
+        .root_source_file = b.path("wasm.zig"),
+        .target = wasm_target,
+        .optimize = optimize,
+        .single_threaded = true,
+    });
+    wasm_module.addImport("embedded_model", embedded_module);
+
+    const wasm = b.addExecutable(.{
+        .name = "cnn",
+        .root_module = wasm_module,
+    });
+    wasm.entry = .disabled;
+    wasm.rdynamic = true;
+    wasm.export_memory = true;
+
+    const install_wasm = b.addInstallArtifact(wasm, .{});
+    const install_demo = b.addInstallFileWithDir(b.path("demo.html"), .bin, "demo.html");
+    const wasm_step = b.step("wasm", "Build browser WASM with the model embedded in the module");
+    wasm_step.dependOn(&install_wasm.step);
+    wasm_step.dependOn(&install_demo.step);
 }

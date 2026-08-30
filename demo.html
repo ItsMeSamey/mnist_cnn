@@ -37,7 +37,7 @@
   @media (max-width:760px) { main { grid-template-columns:1fr; padding:16px 0; } }
 </style>
 </head>
-<body data-api="">
+<body data-wasm="./cnn.wasm">
 <main>
   <section>
     <h1>Digit recognizer with an escape hatch</h1>
@@ -74,7 +74,8 @@
   const confidence = document.getElementById('confidence');
   const status = document.getElementById('status');
   const widthInput = document.getElementById('width');
-  const api = document.body.dataset.api || (location.protocol === 'file:' ? 'http://127.0.0.1:5000/predict' : '/predict');
+  const wasmUrl = document.body.dataset.wasm || './cnn.wasm';
+  let wasm = null;
 
   ctx.fillStyle = '#000'; ctx.fillRect(0,0,SIZE,SIZE);
   ctx.strokeStyle = '#fff'; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
@@ -88,7 +89,7 @@
     bars.appendChild(row); rows.push(row);
   }
 
-  let drawing = false, lastX = 0, lastY = 0, revision = 0, timer = 0, inflight = false, queued = false;
+  let drawing = false, lastX = 0, lastY = 0, revision = 0, timer = 0;
 
   function point(e) {
     const r = draw.getBoundingClientRect();
@@ -171,26 +172,42 @@
     status.textContent=unknown ? "model declined to force a digit" : `unknown ${(p[UNKNOWN]*100).toFixed(1)}%`;
   }
 
-  async function runPrediction() {
-    if (inflight) { queued=true; return; }
-    const captured=revision, pixels=canonicalize();
-    if (!pixels) { answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent='11-way model: 0–9 + unknown'; return; }
-    inflight=true;
+  function runPrediction() {
+    const pixels=canonicalize();
+    if (!pixels) { answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading embedded model'; return; }
+    if (!wasm) { status.textContent='loading embedded model'; return; }
+
+    const memory=wasm.memory;
+    new Uint8Array(memory.buffer,wasm.image_ptr(),784).set(pixels);
+    const prediction=wasm.predict();
+    const percentages=Array.from(new Float32Array(memory.buffer,wasm.probabilities_ptr(),wasm.class_count()));
+    show({prediction,percentages});
+  }
+
+  async function loadWasm() {
+    status.textContent='loading embedded model';
     try {
-      const res=await fetch(api,{method:'POST',headers:{'Content-Type':'application/octet-stream'},body:pixels});
-      if(!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data=await res.json();
-      if(captured===revision) show(data);
-    } catch(err) { if(captured===revision) status.textContent=`prediction error: ${err.message}`; }
-    finally { inflight=false; if(queued || captured!==revision){queued=false;schedule(0);} }
+      const response=await fetch(wasmUrl);
+      if(!response.ok) throw new Error(`HTTP ${response.status}`);
+      const {instance}=await WebAssembly.instantiate(await response.arrayBuffer(),{});
+      const exports=instance.exports;
+      if(!exports.memory || exports.class_count()!==11 || exports.unknown_class()!==UNKNOWN) throw new Error('incompatible WASM runtime');
+      wasm=exports;
+      status.textContent=`embedded WASM · ${(wasm.model_bytes()/1024).toFixed(0)} KiB model`;
+      schedule(0);
+    } catch(err) {
+      status.textContent=`WASM load error: ${err.message}. Serve this directory over HTTP.`;
+    }
   }
 
   document.getElementById('predict').addEventListener('click',()=>schedule(0));
   document.getElementById('clear').addEventListener('click',()=>{
     ctx.fillStyle='#000';ctx.fillRect(0,0,SIZE,SIZE); revision++; canonicalize();
-    answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent='11-way model: 0–9 + unknown';
+    answer.textContent='·';answer.className='';confidence.textContent='waiting for ink';status.textContent=wasm?'11-way WASM model: 0–9 + unknown':'loading embedded model';
     for(const row of rows){row.querySelector('.fill').style.width='0';row.querySelector('.pct').textContent='0.0%';}
   });
+
+  loadWasm();
 })();
 </script>
 </body>

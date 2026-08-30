@@ -30,13 +30,49 @@ The exported inference graph is deliberately small and fixed:
 
 BatchNorm and dropout exist only in PyTorch training. BatchNorm is folded into the exported f32 weights. Zig performs only convolution, depthwise convolution, pointwise convolution, max-pool, ReLU, dense, and softmax.
 
-The model contains **236,811 f32 parameters**. The runtime is one heap allocation containing the model and two reusable activation buffers. Prediction performs no allocation and uses SIMD across channels/output neurons.
+The model contains **236,811 f32 parameters**. Native inference keeps the loaded model and two reusable activation buffers in one heap allocation. Prediction performs no allocation and uses SIMD across channels/output neurons. The serialized parameter payload has the exact ABI layout of `FastModel`, which lets the WASM build use embedded weights in-place without copying them.
 
 ## Build
 
 ```bash
 zig build -Doptimize=ReleaseFast
 zig build test -Doptimize=ReleaseFast
+```
+
+
+## Browser WASM
+
+The `wasm` build target embeds the complete `.mnz` model into `cnn.wasm`. The model bytes occur only once in the module; inference addresses the embedded f32 payload directly and allocates only the reusable activation workspace. WebAssembly SIMD128 is enabled.
+
+```bash
+zig build wasm -Doptimize=ReleaseFast -Dmodel=mnist_reject_v3.mnz
+```
+
+This writes:
+
+```text
+zig-out/bin/cnn.wasm
+zig-out/bin/demo.html
+```
+
+Serve that directory rather than opening the page with `file://`:
+
+```bash
+python3 -m http.server 8000 -d zig-out/bin
+```
+
+Then open `http://127.0.0.1:8000/`. The demo runs inference entirely in the browser; it does not POST images to a server.
+
+The WASM ABI is intentionally tiny:
+
+```text
+image_ptr()          -> pointer to 784 writable u8 pixels
+probabilities_ptr()  -> pointer to 11 f32 probabilities
+predict()            -> predicted class 0..10
+class_count()        -> 11
+unknown_class()      -> 10
+model_bytes()        -> embedded .mnz byte count
+memory               -> exported WebAssembly memory
 ```
 
 ## Evaluate
@@ -49,10 +85,12 @@ Train/export `mnist_reject_v3.mnz` from the Python project, copy or reference it
 
 The evaluator only reads the official 10k MNIST test split and prints a `10 x 11` confusion matrix. Column 10 is the false-reject count.
 
-## Demo server
+## Native HTTP API
+
+The native server remains available for non-WASM clients:
 
 ```bash
 ./zig-out/bin/cnn-server --model mnist_reject_v3.mnz
 ```
 
-Open `demo.html`. It performs live 28x28 canonicalization in the browser and POSTs exactly 784 bytes to `/predict` (or `http://127.0.0.1:5000/predict` when opened as a local file). The UI displays `?` when class 10 wins.
+It accepts exactly 784 image bytes at `/predict` and returns all 11 probabilities. The browser showcase uses the WASM path above instead.

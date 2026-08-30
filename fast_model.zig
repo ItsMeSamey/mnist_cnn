@@ -37,7 +37,7 @@ const lanes = std.simd.suggestVectorLength(f32) orelse 4;
 const Vec = @Vector(lanes, f32);
 const zero_vec: Vec = @splat(0.0);
 
-pub const FastModel = struct {
+pub const FastModel = extern struct {
     stem_w: [STEM_W]f32,
     stem_b: [32]f32,
     dw1_w: [DW1_W]f32,
@@ -83,40 +83,8 @@ pub const FastModel = struct {
 
         var header: [HEADER_BYTES]u8 = undefined;
         try reader.readSliceAll(&header);
-        if (!std.mem.eql(u8, header[0..8], MAGIC)) return error.InvalidModelMagic;
-        if (std.mem.readInt(u32, header[8..12], .little) != VERSION) return error.InvalidModelVersion;
-        if (std.mem.readInt(u32, header[12..16], .little) != ARCHITECTURE_ID) return error.InvalidArchitecture;
-        if (std.mem.readInt(u32, header[16..20], .little) != CLASS_COUNT) return error.InvalidClassCount;
-        if (std.mem.readInt(u32, header[20..24], .little) != PARAMETER_COUNT) return error.InvalidParameterCount;
-        const mean: f32 = @bitCast(std.mem.readInt(u32, header[24..28], .little));
-        const stddev: f32 = @bitCast(std.mem.readInt(u32, header[28..32], .little));
-        if (@abs(mean - IMAGE_MEAN) > 0.000001 or @abs(stddev - IMAGE_STD) > 0.000001)
-            return error.InvalidNormalization;
-
-        try readF32s(reader, &self.stem_w);
-        try readF32s(reader, &self.stem_b);
-        try readF32s(reader, &self.dw1_w);
-        try readF32s(reader, &self.dw1_b);
-        try readF32s(reader, &self.pw1_w);
-        try readF32s(reader, &self.pw1_b);
-        try readF32s(reader, &self.dw2_w);
-        try readF32s(reader, &self.dw2_b);
-        try readF32s(reader, &self.pw2_w);
-        try readF32s(reader, &self.pw2_b);
-        try readF32s(reader, &self.dw3_w);
-        try readF32s(reader, &self.dw3_b);
-        try readF32s(reader, &self.pw3_w);
-        try readF32s(reader, &self.pw3_b);
-        try readF32s(reader, &self.dw4_w);
-        try readF32s(reader, &self.dw4_b);
-        try readF32s(reader, &self.pw4_w);
-        try readF32s(reader, &self.pw4_b);
-        try readF32s(reader, &self.fc1_w);
-        try readF32s(reader, &self.fc1_b);
-        try readF32s(reader, &self.fc2_w);
-        try readF32s(reader, &self.fc2_b);
-        try readF32s(reader, &self.out_w);
-        try readF32s(reader, &self.out_b);
+        try validateHeader(&header);
+        try reader.readSliceAll(std.mem.asBytes(self));
     }
 
     pub fn predictBytes(
@@ -159,10 +127,39 @@ pub const FastRuntime = struct {
     }
 };
 
-fn readF32s(reader: *std.Io.Reader, values: anytype) !void {
-    // The supported deployment target is little-endian x86-64. The export is
-    // deliberately raw f32 so loading can go straight into the final layout.
-    try reader.readSliceAll(std.mem.asBytes(values));
+/// Zero-copy view of a complete .mnz file embedded in a little-endian target.
+/// The generated WASM module aligns the embedded byte array so the parameter
+/// payload can be addressed directly as FastModel without a second copy.
+pub const EmbeddedModel = struct {
+    model: *const FastModel,
+
+    pub fn init(bytes: *align(@alignOf(FastModel)) const [SERIALIZED_MODEL_BYTES]u8) !EmbeddedModel {
+        try validateHeader(bytes[0..HEADER_BYTES]);
+        const payload = bytes[HEADER_BYTES..];
+        return .{ .model = @ptrCast(@alignCast(payload.ptr)) };
+    }
+
+    pub inline fn predictBytes(
+        self: EmbeddedModel,
+        workspace: *FastModel.Workspace,
+        image: *const [28][28]u8,
+        probabilities: *[CLASS_COUNT]f32,
+    ) u8 {
+        return self.model.predictBytes(workspace, image, probabilities);
+    }
+};
+
+fn validateHeader(header: []const u8) !void {
+    if (header.len != HEADER_BYTES) return error.InvalidModelSize;
+    if (!std.mem.eql(u8, header[0..8], MAGIC)) return error.InvalidModelMagic;
+    if (std.mem.readInt(u32, header[8..12], .little) != VERSION) return error.InvalidModelVersion;
+    if (std.mem.readInt(u32, header[12..16], .little) != ARCHITECTURE_ID) return error.InvalidArchitecture;
+    if (std.mem.readInt(u32, header[16..20], .little) != CLASS_COUNT) return error.InvalidClassCount;
+    if (std.mem.readInt(u32, header[20..24], .little) != PARAMETER_COUNT) return error.InvalidParameterCount;
+    const mean: f32 = @bitCast(std.mem.readInt(u32, header[24..28], .little));
+    const stddev: f32 = @bitCast(std.mem.readInt(u32, header[28..32], .little));
+    if (@abs(mean - IMAGE_MEAN) > 0.000001 or @abs(stddev - IMAGE_STD) > 0.000001)
+        return error.InvalidNormalization;
 }
 
 fn stemConv(
@@ -393,6 +390,7 @@ fn softmax(scores: *[CLASS_COUNT]f32) u8 {
 
 test "model layout constants" {
     try std.testing.expectEqual(@as(usize, 236_811), PARAMETER_COUNT);
+    try std.testing.expectEqual(PARAMETER_COUNT * @sizeOf(f32), @sizeOf(FastModel));
     try std.testing.expectEqual(@as(usize, 947_276), SERIALIZED_MODEL_BYTES);
 }
 

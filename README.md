@@ -1,40 +1,6 @@
 # cnn
 
-PyTorch training and Zig inference for a portable MNIST digit classifier with an explicit **unknown / reject** class.
-
-## What is here
-
-- PyTorch training/export code.
-- A single-threaded native Zig inference CLI.
-- A stripped Zig/WASM inference runtime for browser use.
-- The same digit augmentation operations in Zig that `augment_digits()` uses during Python training.
-
-## Model
-
-The network has 11 outputs: digits `0..9` and class `10` for unknown/reject input. Python trains and exports fp16 parameters in the portable `.mnz` format. Zig expands those parameters to fp32 once and reuses a fixed inference workspace.
-
-```text
-28x28x1
-   │
-Conv5x5 1→32 + ReLU
-MaxPool2
-   │
-DWConv3x3 32 + ReLU
-Conv1x1 32→64 + ReLU
-DWConv3x3 64 + ReLU
-Conv1x1 64→96 + ReLU
-MaxPool2
-   │
-DWConv3x3 96 + ReLU
-Conv1x1 96→128 + ReLU
-DWConv3x3 128 + ReLU
-Conv1x1 128→128 + ReLU
-MaxPool2
-   │
-Dense 1152→160 + ReLU
-Dense 160→64 + ReLU
-Dense 64→11
-```
+PyTorch training, Zig inference, and Zig/WASM browser inference for an MNIST classifier with 11 outputs: digits `0..9` plus unknown/reject.
 
 ## Build
 
@@ -46,37 +12,24 @@ zig build test -Doptimize=ReleaseFast
 zig build wasm -Doptimize=ReleaseFast
 ```
 
-The WASM build emits only:
+The WASM build emits `zig-out/bin/cnn.wasm`. It consumes the raw `.mnz` model directly. There is no HTTP server or compressed-model/XZ path.
 
-```text
-zig-out/bin/cnn.wasm
-```
+## Inference
 
-The host downloads the raw `.mnz` model and copies it into the model staging buffer.
-
-## Native CLI
-
-A raw input image is exactly 784 row-major grayscale bytes.
-
-Direct inference:
+Input is a 28x28 row-major grayscale image, exactly 784 bytes.
 
 ```bash
+# plain inference
 ./zig-out/bin/cnn predict --input image.raw
-```
 
-Apply one training transform, then infer the resulting float image without quantizing it back to u8:
-
-```bash
+# apply one training transform, then infer
 ./zig-out/bin/cnn predict --input image.raw --transform blur --seed 7
-```
 
-List the only supported transformations:
-
-```bash
+# list supported transforms
 ./zig-out/bin/cnn transforms
 ```
 
-They correspond to the operations in Python `augment_digits()`:
+Zig exposes only the transformations used by Python `augment_digits()`:
 
 ```text
 affine
@@ -99,68 +52,52 @@ stray_line
 augment_digits
 ```
 
-`augment_digits` is the complete stochastic Python `augment_digits()` path, including its probabilities, parameter ranges, clamping, and 12% clean-image path. Zig does not expose unrelated image transformations.
+The Zig implementation mirrors the Python probabilities, ranges, interpolation/padding behavior, clamping, rounding, and clean-image path. Transformed images stay as float data for inference instead of being requantized to bytes.
 
-## Multi-variation benchmark
+## Multi-variation eval / benchmark
 
-Generate several training-style variations of one image, infer every variation, and return aggregate timing/results:
+Generate multiple independent `augment_digits()` variants and infer each one:
 
 ```bash
 ./zig-out/bin/cnn predict --input image.raw --variations 100 --seed 7
-```
-
-Add `--results` for JSONL output for every generated variation before the aggregate result:
-
-```bash
 ./zig-out/bin/cnn predict --input image.raw --variations 100 --seed 7 --results
 ```
 
-The official MNIST test split can be evaluated directly:
+Evaluate MNIST directly, or after generating multiple variations per image:
 
 ```bash
 ./zig-out/bin/cnn eval
-```
-
-Or evaluated after generating `N` independent `augment_digits()` variations for every test image:
-
-```bash
 ./zig-out/bin/cnn eval --variations 4 --seed 7
 ./zig-out/bin/cnn eval --variations 4 --seed 7 --results
 ```
 
-The summary includes total evaluations, accuracy, reject rate, elapsed nanoseconds, and nanoseconds per evaluated variation.
+`--results` emits individual predictions/probabilities before the aggregate benchmark result.
 
-## WASM ABI
-
-The browser runtime uses the same Zig model and augmentation modules as the native executable.
+## Result
 
 ```text
-allocate_model_buffer(n)       -> staging pointer; n must equal serialized_model_bytes()
-load_model()                   -> 0 on success
-model_loaded()                 -> 1 after successful load
-image_ptr()                    -> 784 writable u8 pixels
-transformed_image_ptr()        -> 784 f32 transformed pixels
-probabilities_ptr()            -> 11 f32 probabilities
-predict()                      -> direct prediction
-transform_predict(id, lo, hi)  -> apply one training transform and predict
-variation_predict(lo, hi, n)   -> apply `augment_digits()` variation n and predict
-transform_count()              -> number of transform enum values
-class_count()                  -> 11
-unknown_class()                -> 10
-serialized_model_bytes()       -> exact raw .mnz byte count
-memory                         -> exported WebAssembly memory
+~/projects/python/mnist_cnn ❯❯ uv run mnist-zig-eval
+[[ 980    0    0    0    0    0    0    0    0    0    0]
+ [   0 1134    0    0    0    0    0    1    0    0    0]
+ [   2    0 1029    0    0    0    0    1    0    0    0]
+ [   0    0    0 1007    0    3    0    0    0    0    0]
+ [   1    0    1    0  976    0    0    0    1    3    0]
+ [   1    0    0    3    0  886    2    0    0    0    0]
+ [   4    2    1    0    1    1  948    0    1    0    0]
+ [   0    1    4    0    0    0    0 1023    0    0    0]
+ [   0    0    1    0    1    1    0    1  967    3    0]
+ [   0    0    0    0    8    3    0    2    3  993    0]]
+correct=9943/10000 accuracy=99.4300%
+false_reject=0/10000 rate=0.0000%
+inference=3.734s images_per_second=2678
 ```
 
-## Python training
+## Training
 
 ```bash
-python3 -m venv .venv
-. .venv/bin/activate
 python3 -m pip install -e .
 mnist-zig-train --epochs 24 --validation 5000 --output models/cnn.mnz
 ```
-
-Training only uses the official 60k training split. The 10k test split remains evaluation-only.
 
 ## License
 

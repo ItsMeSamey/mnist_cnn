@@ -1,51 +1,65 @@
+from __future__ import annotations
+
 import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
-import numpy as np
-from main import tester
+from inference import Model, np
 
-class SimpleHTTPRequestHandler(BaseHTTPRequestHandler):
-  def _set_headers(self, code=200):
-    self.send_response(code)
-    self.send_header('Content-type', 'application/json')
-    self.send_header('Access-Control-Allow-Origin', '*')
-    self.send_header('Access-Control-Allow-Headers', 'Content-Type')
-    self.send_header('Access-Control-Allow-Methods', 'POST, OPTIONS')
-    self.end_headers()
+MODEL = Model()
 
-  def do_OPTIONS(self):
-    self._set_headers(200)
 
-  def do_POST(self):
-    if self.path != '/predict': return self.send_error(404, 'Not found')
+class Handler(BaseHTTPRequestHandler):
+    def _headers(self, status: int, length: int, content_type: str = "application/json") -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Methods", "POST, OPTIONS")
+        self.end_headers()
 
-    content_length = int(self.headers.get('Content-Length', 0))
-    if content_length != 784:
-      self._set_headers(400)
-      self.wfile.write(json.dumps({'error': f'Invalid size, expected 784, got {content_length}'}).encode())
-      return
+    def do_OPTIONS(self) -> None:
+        self._headers(200, 0)
 
-    try:
-      raw_data = self.rfile.read(content_length)
-      pixel_values = list(raw_data)
-      predictions = tester.predict(np.array(pixel_values).reshape(28, 28).astype(np.float64))
+    def do_POST(self) -> None:
+        if self.path != "/predict":
+            self.send_error(404)
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            content_length = -1
+        if content_length != 784:
+            payload = b'{"error":"expected exactly 784 bytes"}'
+            self._headers(400, len(payload))
+            self.wfile.write(payload)
+            return
 
-      self._set_headers(200)
-      self.wfile.write(json.dumps({
-        'percentages': list(predictions),
-        'prediction': int(np.argmax(predictions)),
-      }).encode())
+        raw = self.rfile.read(784)
+        if len(raw) != 784:
+            payload = b'{"error":"truncated request body"}'
+            self._headers(400, len(payload))
+            self.wfile.write(payload)
+            return
 
-    except Exception as e:
-      print(f"Prediction error: {e}")
-      self._set_headers(500)
-      self.wfile.write(json.dumps({'error': 'An internal server error occurred during prediction'}).encode())
+        image = np.frombuffer(raw, dtype=np.uint8).reshape(28, 28)
+        scores = MODEL.predict(image)
+        prediction = int(np.argmax(scores))
+        payload = json.dumps(
+            {"percentages": scores.tolist(), "prediction": prediction},
+            separators=(",", ":"),
+        ).encode()
+        self._headers(200, len(payload))
+        self.wfile.write(payload)
 
-def run(server_class=HTTPServer, handler_class=SimpleHTTPRequestHandler, port=5000):
-  server_address = ('', port)
-  httpd = server_class(server_address, handler_class)
-  print(f'Serving on http://localhost:{port}')
-  httpd.serve_forever()
+    def log_message(self, format: str, *args: object) -> None:
+        return
 
-if __name__ == '__main__':
-  run()
 
+def main() -> None:
+    server = HTTPServer(("127.0.0.1", 5000), Handler)
+    print("http://127.0.0.1:5000")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()
